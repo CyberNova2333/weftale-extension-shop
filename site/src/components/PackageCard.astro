@@ -1,0 +1,50 @@
+---
+import type { CatalogCard } from '../../../spec/registry-v1.d.ts';
+import { getCategoryLabel, MESSAGES, type Locale } from '../lib/i18n';
+
+interface Props {
+  card: CatalogCard;
+  locale: Locale;
+}
+
+const { card, locale } = Astro.props;
+const t = MESSAGES[locale];
+const kindInfo = t.kinds[card.kind];
+const catLabel = getCategoryLabel(card.category, locale);
+const detailHref = `/${locale}/pkg/${encodeURIComponent(card.id)}/`;
+---
+<article class="pkg-card" data-pkg-id={card.id}>
+  <div class="pkg-card-top">
+    <div>
+      <h3 class="pkg-card-title">
+        <a href={detailHref}>{card.name}</a>
+      </h3>
+      <div class="pkg-card-id">{card.id}</div>
+    </div>
+    <span class="badge badge-accent">{kindInfo.label}</span>
+  </div>
+
+  <p class="pkg-card-summary">{card.summary}</p>
+
+  <div class="pkg-card-badges">
+    <span class="badge">{catLabel}</span>
+    {card.environments.map(env => (
+      <span class="badge">{t.environments[env]}</span>
+    ))}
+    {!card.listed && (
+      <span class="badge badge-danger">{t.browse.unlistedBadge}</span>
+    )}
+    {card.tags.slice(0, 3).map(tag => (
+      <span class="badge">#{tag}</span>
+    ))}
+  </div>
+
+  <div class="pkg-card-footer">
+    <span>
+      {card.latestStable
+        ? `${t.browse.latestStable} v${card.latestStable}`
+        : t.browse.noStableVersion}
+    </span>
+    <a class="pkg-card-link" href={detailHref}>{t.browse.viewAudit}</a>
+  </div>
+</article>

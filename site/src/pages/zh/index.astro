@@ -1,0 +1,20 @@
+---
+import ShopLayout from '../../layouts/ShopLayout.astro';
+import HomeView from '../../views/HomeView.astro';
+import { MESSAGES } from '../../lib/i18n';
+import { getVerifiedShopSnapshot } from '../../lib/snapshot';
+
+const locale = 'zh' as const;
+const t = MESSAGES[locale].home;
+const snapshot = await getVerifiedShopSnapshot();
+---
+<ShopLayout
+  locale={locale}
+  title={t.pageTitle}
+  description={t.pageDesc}
+  activeNav="home"
+  snapshot={snapshot}
+  currentPath="/zh/"
+>
+  <HomeView locale={locale} snapshot={snapshot} />
+</ShopLayout>

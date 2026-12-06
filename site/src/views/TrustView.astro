@@ -1,0 +1,184 @@
+---
+import CopyField from '../components/CopyField.astro';
+import { MESSAGES, type Locale } from '../lib/i18n';
+import type { VerifiedShopSnapshot } from '../lib/snapshot';
+
+interface Props {
+  locale: Locale;
+  snapshot: VerifiedShopSnapshot;
+}
+
+const { locale, snapshot } = Astro.props;
+const t = MESSAGES[locale];
+const revEntries = snapshot.signedRevocationList.signed.entries;
+const latestRoot = snapshot.trustedRoot;
+
+function formatSelector(sel: any): string {
+  if (!sel) return '-';
+  if (sel.kind === 'id') return `id = ${sel.id}`;
+  if (sel.kind === 'versions') return `versions = ${sel.id} (${sel.range})`;
+  if (sel.kind === 'zip') return `zip = ${sel.sha256}`;
+  if (sel.kind === 'unit-hash') return `unit-hash = ${sel.archiveHash}`;
+  if (sel.kind === 'key') return `key (${sel.role}) = ${sel.keyId}`;
+  return JSON.stringify(sel);
+}
+
+const safeTrustData = JSON.stringify({
+  locale,
+  revocationReasons: t.revocationReasons,
+})
+  .replaceAll('<', '\\u003c')
+  .replaceAll('>', '\\u003e')
+  .replaceAll('&', '\\u0026');
+---
+<header class="page-intro">
+  <h1>{t.trust.heading}</h1>
+  <p>{t.trust.lead}</p>
+</header>
+
+<div class="plate-grid">
+  <section class="surface-card" aria-labelledby="revocations-heading">
+    <div class="section-head">
+      <h2 id="revocations-heading">{t.trust.revocationsHeading}</h2>
+      <span id="trust-rev-seq-badge" class="badge badge-accent">
+        #{snapshot.signedRevocationList.signed.sequence}
+      </span>
+    </div>
+
+    <div class="table-wrap">
+      <table class="data-table">
+        <thead>
+          <tr>
+            <th>{t.trust.revColRuleId}</th>
+            <th>{t.trust.revColReason}</th>
+            <th>{t.trust.revColSelector}</th>
+            <th>{t.trust.revColNotice}</th>
+            <th>{t.trust.revColIssuedAt}</th>
+          </tr>
+        </thead>
+        <tbody id="trust-revocations-body">
+          {revEntries.length === 0 ? (
+            <tr>
+              <td colspan="5">{t.trust.revocationsEmpty}</td>
+            </tr>
+          ) : (
+            revEntries.map(rule => (
+              <tr>
+                <td class="mono">{rule.ruleId}</td>
+                <td><span class="badge badge-danger">{t.revocationReasons[rule.reason]}</span></td>
+                <td class="mono">{formatSelector(rule.selector)}</td>
+                <td>{rule.notice}</td>
+                <td class="mono">{rule.issuedAt}</td>
+              </tr>
+            ))
+          )}
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="audit-plate" aria-labelledby="roots-heading">
+    <div class="audit-plate-header">
+      <h2 id="roots-heading">{t.trust.rootsHeading}</h2>
+      <span class="badge badge-success">
+        Root v{latestRoot.signed.version}
+      </span>
+    </div>
+
+    <div class="plate-grid">
+      {[...snapshot.rootChain].reverse().map(rootDoc => (
+        <article class="unit-card">
+          <div class="version-item-head">
+            <strong>{t.trust.rootVersion} v{rootDoc.signed.version}</strong>
+            <span class="badge">
+              {t.trust.rootThreshold}: {rootDoc.signed.roles.root.threshold} / {rootDoc.signed.roles.root.keyIds.length}
+            </span>
+          </div>
+          <div class="meta-facts">
+            <span><strong>{t.trust.rootIssuedAt}:</strong> <code class="mono">{rootDoc.signed.issuedAt}</code></span>
+            <span><strong>{t.trust.rootExpiresAt}:</strong> <code class="mono">{rootDoc.signed.expiresAt}</code></span>
+            <span>
+              <strong>{t.trust.rootFloors}:</strong> catalog &ge; {rootDoc.signed.minCatalogSequence}, revocation &ge; {rootDoc.signed.minRevocationSequence}
+            </span>
+          </div>
+
+          <h4>{t.trust.roleKeysHeading}</h4>
+          <div class="plate-grid">
+            <div class="plate-row">
+              <span class="plate-label">{t.trust.roleRelease}</span>
+              {rootDoc.signed.roles.release.keyIds.map(k => (
+                <CopyField value={k} locale={locale} />
+              ))}
+            </div>
+            <div class="plate-row">
+              <span class="plate-label">{t.trust.roleCatalog}</span>
+              {rootDoc.signed.roles.catalog.keyIds.map(k => (
+                <CopyField value={k} locale={locale} />
+              ))}
+            </div>
+            <div class="plate-row">
+              <span class="plate-label">{t.trust.roleRevocation}</span>
+              {rootDoc.signed.roles.revocation.keyIds.map(k => (
+                <CopyField value={k} locale={locale} />
+              ))}
+            </div>
+          </div>
+
+          <h4>{t.trust.rootKeysHeading}</h4>
+          <div class="plate-grid">
+            {rootDoc.signed.keys.map(k => (
+              <div class="plate-row">
+                <span class="plate-label">{k.alg}</span>
+                <CopyField value={k.keyId} locale={locale} />
+              </div>
+            ))}
+          </div>
+        </article>
+      ))}
+    </div>
+  </section>
+
+  <section class="surface-card" aria-labelledby="retired-keys-heading">
+    <div class="section-head">
+      <h2 id="retired-keys-heading">{t.trust.retiredKeysHeading}</h2>
+    </div>
+    {latestRoot.signed.retiredReleaseKeys.length === 0 ? (
+      <p class="section-note">{t.trust.noRetiredKeys}</p>
+    ) : (
+      <div class="plate-grid">
+        {latestRoot.signed.retiredReleaseKeys.map(item => (
+          <div class="unit-card">
+            <CopyField value={item.key.keyId} locale={locale} />
+            <span class="mono">accepted: {item.accepted.sha256} ({item.accepted.bytes} B)</span>
+          </div>
+        ))}
+      </div>
+    )}
+  </section>
+
+  <section class="surface-card" aria-labelledby="cli-heading">
+    <div class="section-head">
+      <h2 id="cli-heading">{t.trust.cliHeading}</h2>
+    </div>
+    <p class="section-note">{t.trust.cliDesc}</p>
+    <div class="plate-grid">
+      <CopyField value="npm run shop -- verify --self-test" locale={locale} />
+      <CopyField
+        value="npm run shop -- verify ./head.json --verify --allow-node-pq --trusted-root trust/roots/1.json --trusted-root-sha256 sha256:<64-hex>"
+        locale={locale}
+      />
+    </div>
+  </section>
+
+  <section class="surface-card" aria-labelledby="boundary-heading">
+    <div class="section-head">
+      <h2 id="boundary-heading">{t.trust.boundaryHeading}</h2>
+    </div>
+    <p>{t.trust.boundaryText}</p>
+  </section>
+</div>
+
+<script type="application/json" id="trust-page-data" set:html={safeTrustData}></script>
+<script>
+  import '../scripts/trust-live';
+</script>

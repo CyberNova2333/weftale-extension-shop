@@ -1,0 +1,124 @@
+---
+import PackageCard from '../components/PackageCard.astro';
+import { CATEGORY_LIST, getCategoryLabel, MESSAGES, type Locale } from '../lib/i18n';
+import type { VerifiedShopSnapshot } from '../lib/snapshot';
+
+interface Props {
+  locale: Locale;
+  snapshot: VerifiedShopSnapshot;
+}
+
+const { locale, snapshot } = Astro.props;
+const t = MESSAGES[locale];
+const kinds = ['datapack', 'resourcepack', 'plugin', 'mod', 'bundle'] as const;
+const envs = ['browser', 'desktop'] as const;
+const initialListed = snapshot.cards.filter(c => c.listed);
+
+const safeBrowseBoot = JSON.stringify({
+  locale,
+  initialCards: snapshot.cards,
+  categoryLabels: Object.fromEntries(
+    CATEGORY_LIST.map(c => [c.id, getCategoryLabel(c.id, locale)]),
+  ),
+})
+  .replaceAll('<', '\\u003c')
+  .replaceAll('>', '\\u003e')
+  .replaceAll('&', '\\u0026');
+---
+<header class="page-intro">
+  <h1>{t.browse.heading}</h1>
+  <p>{t.browse.lead}</p>
+</header>
+
+<div class="browse-layout">
+  <aside class="surface-card filter-sidebar" aria-labelledby="filters-heading">
+    <div class="section-head">
+      <h2 id="filters-heading">{t.browse.filtersHeading}</h2>
+      <button type="button" id="browse-reset-btn" class="copy-btn">{t.browse.resetFilters}</button>
+    </div>
+
+    <div class="filter-group">
+      <h3>{t.browse.categoryGroup}</h3>
+      {CATEGORY_LIST.map(cat => (
+        <label class="check-row">
+          <input type="checkbox" name="category" value={cat.id} />
+          <span>{getCategoryLabel(cat.id, locale)}</span>
+        </label>
+      ))}
+    </div>
+
+    <div class="filter-group">
+      <h3>{t.browse.kindGroup}</h3>
+      {kinds.map(kind => (
+        <label class="check-row">
+          <input type="checkbox" name="kind" value={kind} />
+          <span>{t.kinds[kind].label}</span>
+        </label>
+      ))}
+    </div>
+
+    <div class="filter-group">
+      <h3>{t.browse.envGroup}</h3>
+      {envs.map(env => (
+        <label class="check-row">
+          <input type="checkbox" name="env" value={env} />
+          <span>{t.environments[env]}</span>
+        </label>
+      ))}
+    </div>
+
+    {snapshot.allTags.length > 0 && (
+      <div class="filter-group">
+        <h3>{t.browse.tagGroup}</h3>
+        <div class="tag-cloud" id="browse-tag-cloud">
+          {snapshot.allTags.map(tag => (
+            <button type="button" class="tag-chip" data-filter-tag={tag} aria-pressed="false">
+              #{tag}
+            </button>
+          ))}
+        </div>
+      </div>
+    )}
+
+    <div class="filter-group">
+      <label class="check-row">
+        <input type="checkbox" id="browse-include-unlisted" />
+        <span>{t.browse.includeUnlistedLabel}</span>
+      </label>
+    </div>
+  </aside>
+
+  <section aria-labelledby="filters-heading">
+    <div class="browse-toolbar">
+      <div class="field-group">
+        <label for="browse-query">{t.browse.searchLabel}</label>
+        <input
+          id="browse-query"
+          class="text-input"
+          type="search"
+          placeholder={t.browse.searchPlaceholder}
+        />
+      </div>
+
+      <div class="shard-status" aria-live="polite">
+        <span id="shard-status-text">{t.browse.shardFallbackSsg(initialListed.length)}</span>
+        <progress id="shard-progress" class="shard-progress" value="0" max="1"></progress>
+      </div>
+    </div>
+
+    <div id="browse-results" class="pkg-grid">
+      {initialListed.map(card => (
+        <PackageCard card={card} locale={locale} />
+      ))}
+    </div>
+
+    <div id="browse-empty" class="surface-card" hidden>
+      <p>{t.browse.noResults}</p>
+    </div>
+  </section>
+</div>
+
+<script type="application/json" id="browse-boot-data" set:html={safeBrowseBoot}></script>
+<script>
+  import '../scripts/browse-island';
+</script>

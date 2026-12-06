@@ -1,0 +1,117 @@
+---
+import type { UnitPermissions } from '../../../spec/registry-v1.d.ts';
+import { MESSAGES, type Locale } from '../lib/i18n';
+
+interface Props {
+  permissions: UnitPermissions;
+  locale: Locale;
+}
+
+const { permissions, locale } = Astro.props;
+const t = MESSAGES[locale].detail;
+---
+<dl class="perm-grid">
+  <div class="perm-row">
+    <dt>{t.permCaps}</dt>
+    <dd>
+      {permissions.caps.length === 0 ? (
+        <span class="badge">{t.permNone}</span>
+      ) : (
+        permissions.caps.map(c => (
+          <span class={c.optional ? 'badge badge-accent' : 'badge badge-warning'}>
+            {c.name} ({c.optional ? t.permOptional : t.permRequired})
+          </span>
+        ))
+      )}
+    </dd>
+  </div>
+
+  <div class="perm-row">
+    <dt>{t.permRegisters}</dt>
+    <dd>
+      {permissions.registers.length === 0 ? (
+        <span class="badge">{t.permNone}</span>
+      ) : (
+        permissions.registers.map(r => (
+          <span class="badge badge-accent">
+            {r.slot} = {r.name}{r.formats ? ` [${r.formats.join(', ')}]` : ''}
+          </span>
+        ))
+      )}
+    </dd>
+  </div>
+
+  <div class="perm-row">
+    <dt>{t.permHooks}</dt>
+    <dd>
+      {permissions.writes.hooks.length === 0 ? (
+        <span class="badge">{t.permNone}</span>
+      ) : (
+        permissions.writes.hooks.map(h => (
+          <span class="badge badge-danger">{h.phase} @ {h.slot}</span>
+        ))
+      )}
+    </dd>
+  </div>
+
+  <div class="perm-row">
+    <dt>{t.permIntercepts}</dt>
+    <dd>
+      {permissions.writes.intercepts.length === 0 ? (
+        <span class="badge">{t.permNone}</span>
+      ) : (
+        permissions.writes.intercepts.map(i => (
+          <span class="badge badge-danger">{i}</span>
+        ))
+      )}
+    </dd>
+  </div>
+
+  <div class="perm-row">
+    <dt>{t.permIsolateProvides}</dt>
+    <dd>
+      {permissions.writes.isolateProvides.length === 0 ? (
+        <span class="badge">{t.permNone}</span>
+      ) : (
+        permissions.writes.isolateProvides.map(item => (
+          <span class="badge badge-warning">{item}</span>
+        ))
+      )}
+    </dd>
+  </div>
+
+  <div class="perm-row">
+    <dt>{t.permInvokes}</dt>
+    <dd>
+      {permissions.writes.invokes.length === 0 ? (
+        <span class="badge">{t.permNone}</span>
+      ) : (
+        permissions.writes.invokes.map(item => (
+          <span class="badge badge-warning">{item}</span>
+        ))
+      )}
+    </dd>
+  </div>
+
+  <div class="perm-row">
+    <dt>{t.permFlagNamespaces}</dt>
+    <dd>
+      {permissions.flagNamespaces.length === 0 ? (
+        <span class="badge">{t.permNone}</span>
+      ) : (
+        permissions.flagNamespaces.map(ns => (
+          <span class="badge">{ns}</span>
+        ))
+      )}
+    </dd>
+  </div>
+
+  <div class="perm-row">
+    <dt>{t.permPersistence}</dt>
+    <dd>
+      <span class={permissions.persistence === 'public' ? 'badge badge-warning' : 'badge'}>
+        {permissions.persistence ?? 'none'}
+      </span>
+    </dd>
+  </div>
+</dl>

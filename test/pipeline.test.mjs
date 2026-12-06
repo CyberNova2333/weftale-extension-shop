@@ -1,0 +1,492 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { generateKeyPairSync } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { canonicalize } from '../src/protocol/json.mjs';
+import { acceptCatalogHead, acceptRevocationList, verifyManifest } from '../src/protocol/verify.mjs';
+import {
+  nodeVerifyFallback, publicKeyDescriptor, sha256Digest, signPackManifest, signRegistryBody,
+} from '../src/cli/crypto.mjs';
+import { writeZip } from '../src/cli/zip.mjs';
+import {
+  checkReleaseAssetQuota, ledgerReleaseTag, parsePluginReleaseTag,
+  pluginAssetName, pluginReleaseDownloadUrl, pluginReleaseTag,
+} from '../tools/pipeline/release-naming.mjs';
+import {
+  acquireArtifact, loadAdmissionPolicy, runPrCheck,
+} from '../tools/pipeline/pr-validate.mjs';
+import {
+  buildCatalogRelease, buildFastRevocation, readDistTree, verifyPreservationGate, writeDistTree,
+} from '../tools/pipeline/catalog-builder.mjs';
+import {
+  ensurePluginReleaseAndUploadAsset, uploadLedgerAssets,
+} from '../tools/pipeline/github-release.mjs';
+import { probeLiveSite } from '../tools/pipeline/probe-live.mjs';
+
+const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
+
+function makeRootAndKeys(nowMs) {
+  const roots = Array.from({ length: 3 }, () => generateKeyPairSync('slh-dsa-sha2-192s'));
+  const online = {
+    release: generateKeyPairSync('ml-dsa-65'),
+    catalog: generateKeyPairSync('ml-dsa-65'),
+    revocation: generateKeyPairSync('ml-dsa-65'),
+  };
+  const rootDescs = roots.map(k => publicKeyDescriptor(k.publicKey));
+  const relDesc = publicKeyDescriptor(online.release.publicKey);
+  const catDesc = publicKeyDescriptor(online.catalog.publicKey);
+  const revDesc = publicKeyDescriptor(online.revocation.publicKey);
+  const issued = new Date(nowMs - 3600_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const expires = new Date(nowMs + 30 * 86400_000).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  const body = {
+    schema: 1, registry: 'weftale.official', type: 'root', version: 1,
+    issuedAt: issued, expiresAt: expires,
+    keys: [...rootDescs, relDesc, catDesc, revDesc],
+    roles: {
+      root: { threshold: 2, keyIds: rootDescs.map(d => d.keyId) },
+      release: { threshold: 1, keyIds: [relDesc.keyId] },
+      catalog: { threshold: 1, keyIds: [catDesc.keyId] },
+      revocation: { threshold: 1, keyIds: [revDesc.keyId] },
+    },
+    retiredReleaseKeys: [], minCatalogSequence: 1, minRevocationSequence: 1,
+  };
+  const rootDocument = {
+    signed: body,
+    signatures: roots.slice(0, 2).map(k => signRegistryBody(body, 'root', k.privateKey)),
+  };
+  return {
+    rootDocument,
+    keys: {
+      release: online.release.privateKey,
+      catalog: online.catalog.privateKey,
+      revocation: online.revocation.privateKey,
+    },
+  };
+}
+
+function makeSignedPluginSubmission({ id, version, category, publisherKeyPair, actorId = 1001, sourceUrl }) {
+  const pubDesc = publicKeyDescriptor(publisherKeyPair.publicKey);
+  const code = Buffer.from(`export const ver = "${version}";`, 'utf8');
+  const packObj = {
+    format: 1, id, version, name: `扩展 ${id}`, publisher: '测试工坊',
+    kind: 'plugin', entry: 'code/index.mjs', persistence: 'none',
+    targets: ['stage@1'], caps: [], budget: { archiveBytes: 1024 * 1024 },
+    registers: [{ slot: 'stage:fx@1', name: `${id}.fx` }],
+    writes: { hooks: [], intercepts: [], isolateProvides: [], invokes: [] },
+    files: { 'code/index.mjs': sha256Digest(code) },
+  };
+  const sigObj = signPackManifest(packObj, publisherKeyPair.privateKey);
+  const zipBytes = writeZip({
+    'pack.json': Buffer.from(canonicalize(packObj)),
+    'signature.json': Buffer.from(canonicalize(sigObj)),
+    'code/index.mjs': code,
+  });
+  const zipSha = sha256Digest(zipBytes);
+  const { sha256Digest: _ignored, ..._ } = { sha256Digest };
+  void _; void _ignored;
+
+  // 计算同口径 archiveHash
+  const archiveTable = {
+    'code/index.mjs': sha256Digest(code),
+    'pack.json': sha256Digest(Buffer.from(canonicalize(packObj))),
+    'signature.json': sha256Digest(Buffer.from(canonicalize(sigObj))),
+  };
+  const archiveHash = sha256Digest(Buffer.from(canonicalize(archiveTable), 'utf8'));
+
+  const manifestBody = {
+    schema: 1, registry: 'weftale.official', type: 'manifest',
+    id, version, kind: 'plugin', name: `扩展 ${id}`, summary: '管线集成测试插件',
+    category, tags: ['test'], license: 'AGPL-3.0-only',
+    publisher: { name: '测试工坊', key: pubDesc },
+    hostRange: '>=0.1.0 <1.0.0', environments: ['browser', 'desktop'],
+    units: [{
+      dir: '.', id, version, kind: 'plugin', execution: 'trusted-realm', entry: 'code/index.mjs',
+      targets: ['stage@1'], archiveHash,
+      permissions: {
+        caps: [], registers: [{ slot: 'stage:fx@1', name: `${id}.fx` }],
+        writes: { hooks: [], intercepts: [], isolateProvides: [], invokes: [] },
+        flagNamespaces: [], persistence: 'none',
+      },
+    }],
+    dependencies: [],
+    artifact: { url: `/v1/blobs/sha256/${zipSha.slice(7)}.zip`, mediaType: 'application/zip', bytes: zipBytes.length, sha256: zipSha },
+    source: { mode: 'prebuilt', repository: 'https://github.com/example/plugin', commit: 'b'.repeat(40), url: sourceUrl },
+  };
+  const submission = {
+    action: 'publish',
+    proposal: { signed: manifestBody, signatures: [signRegistryBody(manifestBody, 'publisher', publisherKeyPair.privateKey)] },
+  };
+  const ownerRecord = {
+    schema: 1,
+    namespace: id.split('.')[0],
+    owners: [{ githubId: actorId, githubLogin: 'tester', keys: [pubDesc] }],
+    transfers: [],
+  };
+  return { submission, zipBytes, ownerRecord };
+}
+
+function createMockGitHubApi() {
+  const releases = new Map();
+  let nextAssetId = 1;
+  return async function fetchMock(url, init = {}) {
+    const parsed = new URL(url);
+    const method = (init.method ?? 'GET').toUpperCase();
+    // GET /repos/:owner/:repo/releases/tags/:tag
+    const tagMatch = /^\/repos\/[^/]+\/[^/]+\/releases\/tags\/([^/]+)$/.exec(parsed.pathname);
+    if (tagMatch && method === 'GET') {
+      const tag = decodeURIComponent(tagMatch[1]);
+      const rel = releases.get(tag);
+      if (!rel) return new Response(JSON.stringify({ message: 'Not Found' }), { status: 404 });
+      return new Response(JSON.stringify(rel), { status: 200 });
+    }
+    // POST /repos/:owner/:repo/releases
+    if (/^\/repos\/[^/]+\/[^/]+\/releases$/.test(parsed.pathname) && method === 'POST') {
+      const body = JSON.parse(init.body);
+      const rel = {
+        tag_name: body.tag_name,
+        upload_url: `https://uploads.github.com/repos/test/repo/releases/${body.tag_name}/assets{?name,label}`,
+        assets: [],
+      };
+      releases.set(body.tag_name, rel);
+      return new Response(JSON.stringify(rel), { status: 201 });
+    }
+    // POST upload asset
+    const upMatch = /^\/repos\/test\/repo\/releases\/([^/]+)\/assets$/.exec(parsed.pathname);
+    if (upMatch && method === 'POST') {
+      const tag = decodeURIComponent(upMatch[1]);
+      const rel = releases.get(tag);
+      const name = parsed.searchParams.get('name');
+      const data = new Uint8Array(init.body);
+      const id = nextAssetId++;
+      const asset = {
+        id, name, size: data.length,
+        url: `https://api.github.com/repos/test/repo/releases/assets/${id}`,
+        _bytes: data,
+      };
+      rel.assets.push(asset);
+      return new Response(JSON.stringify({ id, name, size: data.length, url: asset.url }), { status: 201 });
+    }
+    // GET asset bytes
+    const dlMatch = /^\/repos\/test\/repo\/releases\/assets\/(\d+)$/.exec(parsed.pathname);
+    if (dlMatch && method === 'GET') {
+      const id = Number(dlMatch[1]);
+      for (const rel of releases.values()) {
+        const asset = rel.assets.find(a => a.id === id);
+        if (asset) return new Response(asset._bytes, { status: 200 });
+      }
+      return new Response(null, { status: 404 });
+    }
+    throw new Error(`未预期的模拟 GitHub API 请求: ${method} ${url}`);
+  };
+}
+
+describe('控制面与 GitHub Pages 发布管线', () => {
+  it('Release 命名契约与配额预警/熔断检查', () => {
+    const longId = 'a'.repeat(40) + '.' + 'b'.repeat(40) + '.' + 'c'.repeat(46); // 128 chars
+    const tag = pluginReleaseTag(longId);
+    assert.equal(parsePluginReleaseTag(tag), longId);
+    assert.ok(tag.length <= 140);
+
+    const sha = 'sha256:' + 'f'.repeat(64);
+    assert.equal(pluginAssetName(sha), 'f'.repeat(64) + '.zip');
+    assert.equal(pluginAssetName(sha).length, 68);
+    assert.equal(
+      pluginReleaseDownloadUrl('CyberNova2333/weftale-extension-shop', 'paper.skin', sha),
+      `https://github.com/CyberNova2333/weftale-extension-shop/releases/download/ext-paper.skin-release/${'f'.repeat(64)}.zip`,
+    );
+    assert.throws(() => pluginReleaseTag('bad.lock'), /Git Ref/);
+    assert.equal(ledgerReleaseTag('2026-12-06T15:00:00Z'), 'ledger-2026-12');
+    assert.equal(ledgerReleaseTag('2026-12-06T15:00:00Z', 2), 'ledger-2026-12-p2');
+
+    assert.equal(checkReleaseAssetQuota(899).warning, false);
+    assert.equal(checkReleaseAssetQuota(900).warning, true);
+    assert.throws(() => checkReleaseAssetQuota(1001, {}, { strict: true }), err => err.code === 'RELEASE_QUOTA_EXCEEDED');
+  });
+
+  it('PR 检查器拦截未授权用户、私网/重定向 SSRF、保留/RPM 冲突与摘要篡改', async () => {
+    const { limits, taxonomy } = await loadAdmissionPolicy(REPO_ROOT);
+    const devKey = generateKeyPairSync('ml-dsa-65');
+    const url = 'https://downloads.example.invalid/plugin.zip';
+    const { submission, zipBytes, ownerRecord } = makeSignedPluginSubmission({
+      id: 'paper.valid-ext', version: '1.0.0', category: 'command',
+      publisherKeyPair: devKey, actorId: 4242, sourceUrl: url,
+    });
+    const subBytes = Buffer.from(canonicalize(submission), 'utf8');
+
+    const okReport = await runPrCheck({
+      filePath: 'submissions/paper/req-1.json',
+      submissionBytes: subBytes,
+      actorId: 4242,
+      ownerRecord,
+      policy: limits,
+      taxonomy,
+      lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }],
+      fetchImpl: async () => new Response(zipBytes, { status: 200 }),
+    });
+    assert.equal(okReport.id, 'paper.valid-ext');
+    assert.match(okReport.previewMarkdown, /ext-paper\.valid-ext-release/);
+
+    // 越权 GitHub 数字 ID
+    await assert.rejects(() => runPrCheck({
+      filePath: 'submissions/paper/req-1.json',
+      submissionBytes: subBytes,
+      actorId: 9999,
+      ownerRecord, policy: limits, taxonomy,
+    }), err => err.code === 'OWNER_UNAUTHORIZED');
+
+    // 保留前缀与核心插件 RPM ID 碰撞
+    for (const badId of ['weftale.fake', 'kernel.hook']) {
+      const bad = makeSignedPluginSubmission({
+        id: badId, version: '1.0.0', category: 'command', publisherKeyPair: devKey, actorId: 4242, sourceUrl: url,
+      });
+      await assert.rejects(() => runPrCheck({
+        filePath: `submissions/${badId.split('.')[0]}/bad.json`,
+        submissionBytes: Buffer.from(canonicalize(bad.submission), 'utf8'),
+        actorId: 4242,
+        ownerRecord: bad.ownerRecord, policy: limits, taxonomy,
+      }), err => err.code === 'RESERVED_ID');
+    }
+
+    // DNS 解析到内网 IP 拒绝
+    await assert.rejects(() => acquireArtifact(
+      submission.proposal.signed.source,
+      submission.proposal.signed.artifact,
+      {
+        lookupImpl: async () => [{ address: '10.0.0.8', family: 4 }],
+        fetchImpl: async () => new Response(zipBytes, { status: 200 }),
+      },
+    ), err => err.code === 'SOURCE_URL_FORBIDDEN');
+
+    // HTTP 302 跳转到环回 IP 拒绝
+    await assert.rejects(() => acquireArtifact(
+      submission.proposal.signed.source,
+      submission.proposal.signed.artifact,
+      {
+        lookupImpl: async host => host === 'downloads.example.invalid'
+          ? [{ address: '93.184.216.34', family: 4 }]
+          : [{ address: '127.0.0.1', family: 4 }],
+        fetchImpl: async reqUrl => reqUrl === url
+          ? new Response(null, { status: 302, headers: { location: 'https://127.0.0.1/evil.zip' } })
+          : new Response(zipBytes, { status: 200 }),
+      },
+    ), err => err.code === 'SOURCE_URL_FORBIDDEN');
+
+    // 上游文件篡改拒绝
+    const tamperedZip = new Uint8Array(zipBytes);
+    tamperedZip[tamperedZip.length - 1] ^= 1;
+    await assert.rejects(() => acquireArtifact(
+      submission.proposal.signed.source,
+      submission.proposal.signed.artifact,
+      {
+        lookupImpl: async () => [{ address: '93.184.216.34', family: 4 }],
+        fetchImpl: async () => new Response(tamperedZip, { status: 200 }),
+      },
+    ), err => err.code === 'HASH_MISMATCH');
+  });
+
+  it('全流程端到端：Release 幂等上传与冲突拒绝 -> 月度账本 -> 目录发布与保留门禁 -> 撤架 -> 快速吊销 -> 跨 Origin 探活', async () => {
+    const now = Date.parse('2026-12-06T12:00:00Z');
+    const { rootDocument, keys } = makeRootAndKeys(now);
+    const devKey = generateKeyPairSync('ml-dsa-65');
+    const item1 = makeSignedPluginSubmission({
+      id: 'paper.alpha', version: '1.0.0', category: 'command',
+      publisherKeyPair: devKey, sourceUrl: 'https://downloads.example.invalid/alpha.zip',
+    });
+
+    // 1. 单插件 Release 幂等上传与异文冲突测试
+    const mockGh = createMockGitHubApi();
+    const up1 = await ensurePluginReleaseAndUploadAsset({
+      repoSlug: 'CyberNova2333/weftale-extension-shop',
+      token: 'tok',
+      id: 'paper.alpha',
+      sha256: item1.submission.proposal.signed.artifact.sha256,
+      zipBytes: item1.zipBytes,
+      fetchImpl: mockGh,
+    });
+    assert.equal(up1.status, 'uploaded-verified');
+    const up2 = await ensurePluginReleaseAndUploadAsset({
+      repoSlug: 'CyberNova2333/weftale-extension-shop',
+      token: 'tok',
+      id: 'paper.alpha',
+      sha256: item1.submission.proposal.signed.artifact.sha256,
+      zipBytes: item1.zipBytes,
+      fetchImpl: mockGh,
+    });
+    assert.equal(up2.status, 'idempotent-verified');
+
+    // 若 Release 中同名资产被他人篡改且重新上传不同字节，或重跑遇到不符资产应拒
+    const fakeMutant = new Uint8Array(item1.zipBytes);
+    fakeMutant[0] ^= 0xff;
+    await assert.rejects(() => ensurePluginReleaseAndUploadAsset({
+      repoSlug: 'CyberNova2333/weftale-extension-shop',
+      token: 'tok',
+      id: 'paper.alpha',
+      sha256: item1.submission.proposal.signed.artifact.sha256,
+      zipBytes: fakeMutant,
+      fetchImpl: mockGh,
+    }), err => err.code === 'HASH_MISMATCH');
+
+    // 2. 构建首版 Pages 静态树（含前置 Astro 页面壳体文件模拟）
+    const initialDist = new Map([
+      ['zh/index.html', Buffer.from('<!doctype html><html><body>zh</body></html>')],
+      ['en/index.html', Buffer.from('<!doctype html><html><body>en</body></html>')],
+    ]);
+    const rel1 = await buildCatalogRelease({
+      rootDocument,
+      submissions: [item1.submission],
+      keys,
+      now,
+      existingFiles: initialDist,
+    });
+    assert.equal(rel1.nextLedger.catalogSequence, 1);
+    assert.equal(rel1.nextLedger.revocationSequence, 1);
+    assert.ok(rel1.files.has('v1/head.json'));
+    assert.ok(rel1.files.has('v1/revocations.json'));
+    assert.ok(rel1.files.has('v1/bindings/paper.alpha/1.0.0.json'));
+    assert.ok(rel1.files.has('v1/units/paper.alpha/1.0.0.json'));
+
+    // 账本分片上传
+    const ledgerUpload = await uploadLedgerAssets({
+      repoSlug: 'CyberNova2333/weftale-extension-shop',
+      token: 'tok',
+      utcIso: '2026-12-06T12:00:00Z',
+      assetsMap: { 'ledger-manifest-1-1.json': JSON.stringify(rel1.nextLedger) },
+      fetchImpl: mockGh,
+    });
+    assert.equal(ledgerUpload.tag, 'ledger-2026-12');
+
+    // 3. 验证保留门禁与三方水位防覆盖
+    const missingFiles = new Map(rel1.files);
+    missingFiles.delete('v1/bindings/paper.alpha/1.0.0.json');
+    assert.throws(() => verifyPreservationGate({
+      previousLedger: rel1.nextLedger,
+      liveWatermark: {
+        catalogSequence: 1, revocationSequence: 1,
+        headSha256: rel1.headSha256, revocationSha256: rel1.revocationSha256,
+      },
+      nextLedger: { ...rel1.nextLedger, catalogSequence: 2 },
+      nextFiles: missingFiles,
+    }), err => err.code === 'PRESERVATION_VIOLATION');
+
+    assert.throws(() => verifyPreservationGate({
+      previousLedger: rel1.nextLedger,
+      liveWatermark: {
+        catalogSequence: 99, revocationSequence: 1,
+        headSha256: rel1.headSha256, revocationSha256: rel1.revocationSha256,
+      },
+      nextLedger: { ...rel1.nextLedger, catalogSequence: 2 },
+      nextFiles: rel1.files,
+    }), err => err.code === 'WATERMARK_MISMATCH');
+
+    // 4. 撤架 -> 验证卡片列出状态归零
+    const yankBody = { schema: 1, registry: 'weftale.official', type: 'yank', id: 'paper.alpha', versions: ['1.0.0'], reason: 'author-retired' };
+    const yankSub = { action: 'yank', request: { signed: yankBody, signatures: [signRegistryBody(yankBody, 'publisher', devKey.privateKey)] } };
+    const rel2 = await buildCatalogRelease({
+      previousLedger: rel1.nextLedger,
+      liveWatermark: {
+        catalogSequence: 1, revocationSequence: 1,
+        headSha256: rel1.headSha256, revocationSha256: rel1.revocationSha256,
+      },
+      rootDocument,
+      submissions: [yankSub],
+      keys,
+      now: now + 60_000,
+      existingFiles: rel1.files,
+    });
+    assert.equal(rel2.nextLedger.catalogSequence, 2);
+
+    // 5. 快速紧急吊销（不重建 Astro 页面，保留 zh/index.html 逐字节不变）
+    const tmp = await mkdtemp(join(tmpdir(), 'weftale-dist-'));
+    let server;
+    try {
+      await writeDistTree(tmp, rel2.files);
+      const loadedDist = await readDistTree(tmp);
+      const revRule = {
+        ruleId: 'sec-2026-001',
+        selector: { kind: 'id', id: 'paper.alpha' },
+        reason: 'vulnerability',
+        notice: '测试安全阻断',
+        issuedAt: '2026-12-06T12:02:00Z',
+      };
+      const fast = await buildFastRevocation({
+        previousLedger: rel2.nextLedger,
+        liveWatermark: {
+          catalogSequence: 2, revocationSequence: rel2.nextLedger.revocationSequence,
+          headSha256: rel2.headSha256, revocationSha256: rel2.revocationSha256,
+        },
+        rootDocument,
+        revocationsAdd: [revRule],
+        revocationKey: keys.revocation,
+        now: now + 120_000,
+        existingFiles: loadedDist,
+      });
+      assert.equal(fast.nextLedger.revocationSequence, 3);
+      assert.equal(Buffer.from(fast.files.get('zh/index.html')).toString('utf8'), '<!doctype html><html><body>zh</body></html>');
+      await writeDistTree(tmp, fast.files);
+
+      // 6. 用真实 HTTP 服务模拟 GitHub Pages 响应并运行 probeLiveSite
+      let sendAcao = true;
+      server = createServer((req, res) => {
+        const cleanPath = req.url.split('?')[0].replace(/^\/+/, '');
+        const body = fast.files.get(cleanPath);
+        if (!body) { res.writeHead(404).end(); return; }
+        res.writeHead(200, {
+          'content-type': 'application/json',
+          ...(sendAcao ? { 'access-control-allow-origin': '*' } : {}),
+        });
+        res.end(body);
+      });
+      await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+      const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+      const probeOk = await probeLiveSite({
+        baseUrl,
+        trustedRoot: rootDocument,
+        expectedHeadSha256: rel2.headSha256,
+        expectedRevocationSha256: fast.revocationSha256,
+        samplePackageId: 'paper.alpha',
+        minRevocationTtlSeconds: 18_000,
+        now: now + 120_000,
+      });
+      assert.equal(probeOk.ok, true);
+      assert.equal(probeOk.listedCount, 0);
+      assert.equal(probeOk.sampled.id, 'paper.alpha');
+
+      // 吊销快过期时触发 cron 停用告警阈值
+      await assert.rejects(() => probeLiveSite({
+        baseUrl,
+        trustedRoot: rootDocument,
+        minRevocationTtlSeconds: 21_599,
+        now: now + 180_000,
+      }), err => err.code === 'REVOCATION_TTL_LOW');
+
+      // 缺少 ACAO 头时探活拒绝
+      sendAcao = false;
+      await assert.rejects(() => probeLiveSite({
+        baseUrl, trustedRoot: rootDocument, now: now + 120_000,
+      }), err => err.code === 'PROBE_CORS_MISSING');
+
+      // 交叉核验协议原语可直接读懂生成的头、吊销和清单
+      const headChecked = await acceptCatalogHead(fast.files.get('v1/head.json'), {
+        trustedRoot: rootDocument, now: now + 120_000, fallback: nodeVerifyFallback,
+      });
+      assert.equal(headChecked.watermark.sequence, 2);
+      const revChecked = await acceptRevocationList(fast.files.get('v1/revocations.json'), {
+        trustedRoot: rootDocument, now: now + 120_000, fallback: nodeVerifyFallback,
+      });
+      assert.equal(revChecked.document.signed.entries.length, 1);
+      const manifestChecked = await verifyManifest(
+        fast.files.get(`v1/objects/sha256/${probeOk.sampled.manifestSha256.slice(7)}.json`),
+        { trustedRoot: rootDocument, now: now + 120_000, fallback: nodeVerifyFallback },
+      );
+      assert.equal(manifestChecked.document.signed.id, 'paper.alpha');
+    } finally {
+      server?.close();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+});

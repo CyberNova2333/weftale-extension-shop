@@ -1,0 +1,23 @@
+---
+import { MESSAGES, type Locale } from '../lib/i18n';
+
+interface Props {
+  value: string;
+  locale: Locale;
+}
+
+const { value, locale } = Astro.props;
+const msg = MESSAGES[locale].controls;
+---
+<div class="digest-well">
+  <code>{value}</code>
+  <button
+    type="button"
+    class="copy-btn"
+    data-copy-value={value}
+    data-copy-label={msg.copy}
+    data-copied-label={msg.copied}
+  >
+    {msg.copy}
+  </button>
+</div>

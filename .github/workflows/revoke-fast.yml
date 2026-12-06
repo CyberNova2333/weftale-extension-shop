@@ -1,0 +1,146 @@
+name: 紧急安全吊销快速通道
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'security/revocations/**'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: weftale-shop-pages-deploy
+  cancel-in-progress: false
+
+env:
+  SHOP_ORIGIN: https://shop.weftale.cbnv.me
+
+jobs:
+  fetch-current-state:
+    name: 拉取线上快照与不可变账本
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26.14.0'
+      - name: 复用既有前端与目录对象
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/pipeline/ci-stage.mjs fetch-state --work-dir "$RUNNER_TEMP/fast" --base-url "$SHOP_ORIGIN"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fast-revoke-state
+          path: ${{ runner.temp }}/fast
+          retention-days: 1
+
+  sign-revocation-and-gate:
+    name: 签发紧急吊销全集并核对保留门禁
+    needs: fetch-current-state
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: revocation-signing
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26.14.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fast-revoke-state
+          path: ${{ runner.temp }}/fast
+      - name: 合并 security/revocations 规则并快速重签
+        env:
+          WEFTALE_SHOP_REVOCATION_KEY_PEM: ${{ secrets.WEFTALE_SHOP_REVOCATION_KEY_PEM }}
+          WEFTALE_SHOP_KEY_PASSPHRASE: ${{ secrets.WEFTALE_SHOP_KEY_PASSPHRASE }}
+        run: |
+          set -eu
+          node -e '
+            const fs = require("node:fs");
+            const path = require("node:path");
+            const dir = "security/revocations";
+            const rules = [];
+            for (const f of fs.readdirSync(dir).sort()) {
+              if (!f.endsWith(".json")) continue;
+              const parsed = JSON.parse(fs.readFileSync(path.join(dir, f), "utf8"));
+              if (Array.isArray(parsed)) rules.push(...parsed);
+              else rules.push(parsed);
+            }
+            fs.writeFileSync(process.env.RUNNER_TEMP + "/fast/rev-rules.json", JSON.stringify(rules));
+          '
+          node tools/pipeline/ci-stage.mjs sign-revocation \
+            --work-dir "$RUNNER_TEMP/fast" \
+            --revocations-file "$RUNNER_TEMP/fast/rev-rules.json"
+      - uses: actions/upload-pages-artifact@56afc609e74202658d3ffba0e8f6dda462b719fa # v3.0.1
+        with:
+          path: ${{ runner.temp }}/fast/dist
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fast-revoke-ledger
+          path: ${{ runner.temp }}/fast
+          retention-days: 1
+
+  archive-ledger:
+    name: 归档吊销历史账本
+    needs: sign-revocation-and-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26.14.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: fast-revoke-ledger
+          path: ${{ runner.temp }}/fast
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/pipeline/ci-stage.mjs archive-ledger --work-dir "$RUNNER_TEMP/fast"
+
+  deploy-pages:
+    name: 原子部署紧急吊销快照
+    needs: archive-ledger
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+
+  probe-live:
+    name: 验证吊销列表上线与寿命
+    needs: deploy-pages
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26.14.0'
+      - run: |
+          set -eu
+          LATEST_ROOT="$(ls -1 trust/roots/*.json | sort -V | tail -n 1)"
+          node tools/pipeline/probe-live.mjs --url "$SHOP_ORIGIN" --trusted-root "$LATEST_ROOT" --min-revocation-ttl-seconds 18000

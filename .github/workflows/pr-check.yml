@@ -1,0 +1,90 @@
+name: PR 提单与策略安全检查
+on:
+  pull_request:
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  validate-and-test:
+    name: 基线测试与提单校验
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: 检出受保护基线校验代码（绝不运行 PR Head 脚本）
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: base
+          persist-credentials: false
+
+      - name: 仅以只读数据方式检出候选提交
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          path: candidate
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26.14.0'
+
+      - name: 运行基线单元测试与 CLI 自检
+        working-directory: base
+        run: |
+          set -eu
+          npm test
+          npm run shop -- verify --self-test
+
+      - name: 检查候选提单、签名、来源与包内容
+        env:
+          PR_ACTOR_ID: ${{ github.event.pull_request.user.id || '' }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: |
+          set -eu
+          git -C candidate diff --diff-filter=AMR --name-status "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
+          cat "$RUNNER_TEMP/changed.txt"
+          while IFS=$'\t' read -r status path _; do
+            case "$path" in
+              submissions/*)
+                if test "$status" != "A"; then
+                  echo "::error::提单只允许新增，禁止修改或删除历史文件：$path"
+                  exit 1
+                fi
+                if test -n "$PR_ACTOR_ID"; then
+                  node base/tools/pipeline/pr-validate.mjs \
+                    --submission "$path" \
+                    --submission-file "candidate/$path" \
+                    --actor-id "$PR_ACTOR_ID" \
+                    --repo-root base >> "$GITHUB_STEP_SUMMARY"
+                else
+                  node base/tools/pipeline/pr-validate.mjs \
+                    --submission "$path" \
+                    --submission-file "candidate/$path" \
+                    --repo-root base >> "$GITHUB_STEP_SUMMARY"
+                fi
+                ;;
+            esac
+          done < "$RUNNER_TEMP/changed.txt"
+
+  site-demo-check:
+    name: 静态前端演示构建检查
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@b906affcce14559ad1aafd4ab0e942779e9f58b1 # v4.3.0
+        with:
+          version: '12.22.0'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '26.14.0'
+      - name: 校验 Astro 双语静态演示构建与零内联 CSP
+        run: |
+          set -eu
+          pnpm --dir site install --frozen-lockfile --ignore-scripts
+          pnpm --dir site build:demo

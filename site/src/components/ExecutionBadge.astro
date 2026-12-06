@@ -1,0 +1,18 @@
+---
+import { MESSAGES, type Locale } from '../lib/i18n';
+
+interface Props {
+  tier: 'data' | 'isolated-codec' | 'trusted-realm';
+  locale: Locale;
+}
+
+const { tier, locale } = Astro.props;
+const info = MESSAGES[locale].executionTiers[tier];
+const cls =
+  tier === 'data'
+    ? 'badge badge-success'
+    : tier === 'isolated-codec'
+      ? 'badge badge-warning'
+      : 'badge badge-danger';
+---
+<span class={cls} title={info.summary}>{info.badge}</span>

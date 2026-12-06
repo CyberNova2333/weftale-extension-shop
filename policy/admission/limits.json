@@ -1,0 +1,61 @@
+{
+  "schema": 1,
+  "zip": {
+    "browserMaxZipBytes": 67108864,
+    "desktopMaxZipBytes": 268435456,
+    "maxExtractedBytes": 536870912,
+    "maxFileBytes": 67108864,
+    "maxFileCount": 10000,
+    "maxRatio": 50
+  },
+  "closure": {
+    "maxPackages": 128,
+    "maxDepth": 16
+  },
+  "catalog": {
+    "maxFeatured": 12,
+    "headMaxBytes": 32768,
+    "indexMaxBytes": 32768,
+    "pageMaxBytes": 131072,
+    "headMaxLifetimeSeconds": 86400,
+    "revocationMaxLifetimeSeconds": 21600
+  },
+  "releases": {
+    "pluginReleaseWarnAssets": 900,
+    "pluginReleaseMaxAssets": 1000,
+    "ledgerReleaseSplitThreshold": 900
+  },
+  "reservedNamespaces": [
+    "core",
+    "sui",
+    "weftale",
+    "official",
+    "system",
+    "admin",
+    "internal",
+    "builtin",
+    "registry"
+  ],
+  "reservedRootPluginIds": [
+    "asset",
+    "audio",
+    "author",
+    "battle",
+    "collection",
+    "explore",
+    "extra",
+    "growth",
+    "kernel",
+    "online",
+    "platform",
+    "save",
+    "scriptplay",
+    "stage",
+    "text",
+    "translate"
+  ],
+  "reservedFlagNamespaces": [
+    "core",
+    "sui"
+  ]
+}

@@ -1,0 +1,8 @@
+# 受保护路径归属：策略、安全吊销、根信任链、协议核验与发布流水线须经维护者复核
+/policy/                @CyberNova2333
+/security/revocations/  @CyberNova2333
+/trust/roots/           @CyberNova2333
+/spec/                  @CyberNova2333
+/src/protocol/          @CyberNova2333
+/tools/pipeline/        @CyberNova2333
+/.github/               @CyberNova2333

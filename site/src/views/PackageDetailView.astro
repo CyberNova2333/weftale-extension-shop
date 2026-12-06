@@ -1,0 +1,370 @@
+---
+import CopyField from '../components/CopyField.astro';
+import ExecutionBadge from '../components/ExecutionBadge.astro';
+import PermissionsMatrix from '../components/PermissionsMatrix.astro';
+import { getCategoryLabel, MESSAGES, type Locale } from '../lib/i18n';
+import { buildDesktopDeepLink, buildWebInstallUrl, DEFAULT_WEB_HOST } from '../lib/handoff.mjs';
+import type { EnrichedPackage, VerifiedShopSnapshot } from '../lib/snapshot';
+
+interface Props {
+  locale: Locale;
+  pkg: EnrichedPackage;
+  snapshot: VerifiedShopSnapshot;
+}
+
+const { locale, pkg, snapshot } = Astro.props;
+const t = MESSAGES[locale];
+
+const defaultEntry =
+  pkg.versions.find(v => v.state === 'listed' && v.revocations.length === 0) ??
+  pkg.versions.find(v => v.state === 'listed') ??
+  pkg.versions[0];
+
+const signed = defaultEntry.manifest.signed;
+const defaultRevoked = defaultEntry.revocations;
+const defaultWebHref =
+  signed.environments.includes('browser') && defaultRevoked.length === 0
+    ? buildWebInstallUrl(DEFAULT_WEB_HOST, {
+        id: pkg.id,
+        version: defaultEntry.version,
+        manifestSha256: defaultEntry.manifestSha256,
+      })
+    : undefined;
+const defaultDesktopHref =
+  defaultRevoked.length === 0
+    ? buildDesktopDeepLink({
+        id: pkg.id,
+        version: defaultEntry.version,
+        manifestSha256: defaultEntry.manifestSha256,
+      })
+    : undefined;
+const defaultDownloadHref = defaultRevoked.length === 0 ? defaultEntry.downloadUrl : undefined;
+
+const safeDetailJson = JSON.stringify({
+  locale,
+  id: pkg.id,
+  repoSlug: snapshot.repoSlug,
+  defaultVersion: defaultEntry.version,
+  versions: pkg.versions.map(v => ({
+    version: v.version,
+    state: v.state,
+    yankedReason: v.yankedReason ?? null,
+    environments: v.environments,
+    hostRange: v.hostRange,
+    manifestSha256: v.manifestSha256,
+    executionTier: v.executionTier,
+    downloadUrl: v.downloadUrl,
+    manifest: v.manifest,
+    buildRevocations: v.revocations,
+  })),
+})
+  .replaceAll('<', '\\u003c')
+  .replaceAll('>', '\\u003e')
+  .replaceAll('&', '\\u0026');
+---
+<nav class="breadcrumb" aria-label={t.detail.breadcrumbBrowse}>
+  <a href={`/${locale}/browse/`}>{t.detail.backToBrowse}</a>
+  <span aria-hidden="true">/</span>
+  <span class="mono">{pkg.id}</span>
+</nav>
+
+<div class="detail-layout">
+  <div class="detail-main">
+    <header class="surface-card detail-header">
+      <div class="pkg-card-badges">
+        <span class="badge badge-accent">{t.kinds[signed.kind].label}</span>
+        <span class="badge">{getCategoryLabel(signed.category, locale)}</span>
+        <ExecutionBadge tier={defaultEntry.executionTier} locale={locale} />
+        {signed.environments.map(env => (
+          <span class="badge">{t.environments[env]}</span>
+        ))}
+      </div>
+
+      <h1>{signed.name}</h1>
+      <div class="pkg-card-id">{pkg.id} · v<span id="detail-active-ver">{defaultEntry.version}</span></div>
+      <p class="detail-summary">{signed.summary}</p>
+
+      <div class="meta-facts">
+        <span><strong>{t.detail.hostRangeLabel}:</strong> <code id="detail-host-range">{signed.hostRange}</code></span>
+        <span><strong>{t.detail.licenseLabel}:</strong> <code>{signed.license}</code></span>
+        <span><strong>{t.detail.categoryLabel}:</strong> {getCategoryLabel(signed.category, locale)}</span>
+      </div>
+    </header>
+
+    <div
+      id="detail-revoked-banner"
+      class="alert-box alert-danger"
+      hidden={defaultRevoked.length === 0}
+      role="alert"
+    >
+      <strong>{t.detail.revokedBannerTitle}</strong>
+      <div id="detail-revoked-details">
+        {defaultRevoked.map(rule => (
+          <div>
+            <code>{rule.ruleId}</code> · {t.revocationReasons[rule.reason]} — {rule.notice}
+          </div>
+        ))}
+      </div>
+    </div>
+
+    <div class="alert-box alert-warning" hidden={defaultEntry.state !== 'yanked'} id="detail-yanked-banner">
+      <strong>{t.detail.yankedVersion}</strong>
+      <span id="detail-yanked-reason">{defaultEntry.yankedReason ?? ''}</span>
+    </div>
+
+    <section class="audit-plate" aria-labelledby="audit-plate-title">
+      <div class="audit-plate-header">
+        <h2 id="audit-plate-title">{t.detail.auditPlateTitle}</h2>
+        <span class="badge badge-success">{t.detail.dualSigValue}</span>
+      </div>
+
+      <div class="plate-grid">
+        <div class="plate-row">
+          <span class="plate-label">{t.detail.manifestDigestLabel}</span>
+          <div id="audit-manifest-sha-wrap">
+            <CopyField value={defaultEntry.manifestSha256} locale={locale} />
+          </div>
+        </div>
+
+        <div class="plate-row">
+          <span class="plate-label">{t.detail.zipDigestLabel}</span>
+          <div id="audit-zip-sha-wrap">
+            <CopyField value={signed.artifact.sha256} locale={locale} />
+          </div>
+        </div>
+
+        <div class="plate-row">
+          <span class="plate-label">{t.detail.zipSizeLabel}</span>
+          <span id="audit-zip-bytes" class="mono">{signed.artifact.bytes} bytes</span>
+        </div>
+
+        <div class="plate-row">
+          <span class="plate-label">{t.detail.publisherLabel}</span>
+          <strong>{signed.publisher.name}</strong>
+        </div>
+
+        <div class="plate-row">
+          <span class="plate-label">{t.detail.publisherKeyIdLabel}</span>
+          <CopyField value={signed.publisher.key.keyId} locale={locale} />
+        </div>
+
+        <div class="plate-row">
+          <span class="plate-label">{t.detail.sourceRepoLabel}</span>
+          <span class="mono">{signed.source.repository}</span>
+        </div>
+
+        <div class="plate-row">
+          <span class="plate-label">{t.detail.sourceCommitLabel}</span>
+          <CopyField value={signed.source.commit} locale={locale} />
+        </div>
+
+        <div class="plate-row">
+          <span class="plate-label">{t.detail.sourceModeLabel}</span>
+          <span>
+            {signed.source.mode === 'prebuilt'
+              ? `${t.detail.sourcePrebuilt} (${signed.source.url})`
+              : `${t.detail.sourceBuild} (${signed.source.recipeId})`}
+          </span>
+        </div>
+
+        {signed.source.mode === 'build' && (
+          <div class="plate-row">
+            <span class="plate-label">{t.detail.lockfileDigestLabel}</span>
+            <CopyField value={signed.source.lockfileSha256} locale={locale} />
+          </div>
+        )}
+      </div>
+    </section>
+
+    <section class="surface-card" aria-labelledby="units-heading">
+      <div class="section-head">
+        <h2 id="units-heading">{t.detail.unitsHeading}</h2>
+        <span class="section-note">{t.detail.permissionsHeading}</span>
+      </div>
+
+      <div class="plate-grid">
+        {signed.units.map(unit => (
+          <article class="unit-card">
+            <div class="version-item-head">
+              <div>
+                <strong class="mono">{unit.id}</strong> · <span class="mono">v{unit.version}</span>
+              </div>
+              <ExecutionBadge tier={unit.execution} locale={locale} />
+            </div>
+
+            <div class="meta-facts">
+              <span><strong>{t.detail.unitDirLabel}:</strong> <code>{unit.dir}</code></span>
+              <span><strong>{t.detail.unitTargetLabel}:</strong> <code>{unit.targets.join(', ') || '-'}</code></span>
+              {'entry' in unit ? (
+                <span><strong>{t.detail.unitEntryLabel}:</strong> <code>{unit.entry}</code></span>
+              ) : (
+                <span><strong>{t.detail.unitIrLabel}:</strong> <code>{unit.ir}</code></span>
+              )}
+            </div>
+
+            <div class="plate-row">
+              <span class="plate-label">{t.detail.unitArchiveHashLabel}</span>
+              <CopyField value={unit.archiveHash} locale={locale} />
+            </div>
+
+            <PermissionsMatrix permissions={unit.permissions} locale={locale} />
+          </article>
+        ))}
+      </div>
+    </section>
+
+    <section class="surface-card" aria-labelledby="deps-heading">
+      <div class="section-head">
+        <h2 id="deps-heading">{t.detail.depsHeading}</h2>
+      </div>
+      {signed.dependencies.length === 0 ? (
+        <p class="section-note">{t.detail.depsEmpty}</p>
+      ) : (
+        <div class="version-list">
+          {signed.dependencies.map(dep => (
+            <div class="version-item">
+              <div class="version-item-head">
+                <a class="pkg-card-link mono" href={`/${locale}/pkg/${encodeURIComponent(dep.id)}/`}>
+                  {dep.id} ({dep.range} → {dep.version})
+                </a>
+                <span class={dep.optional ? 'badge badge-accent' : 'badge badge-warning'}>
+                  {dep.optional ? t.detail.depsOptional : t.detail.depsRequired}
+                </span>
+              </div>
+              <span class="mono">{dep.manifest.sha256}</span>
+            </div>
+          ))}
+        </div>
+      )}
+    </section>
+
+    <section class="surface-card" aria-labelledby="versions-heading">
+      <div class="section-head">
+        <h2 id="versions-heading">{t.detail.versionsHeading}</h2>
+      </div>
+      <div id="version-timeline" class="version-list">
+        {pkg.versions.map(ver => {
+          const isRevoked = ver.revocations.length > 0;
+          const badgeClass = isRevoked
+            ? 'badge badge-danger'
+            : ver.state === 'yanked'
+              ? 'badge badge-warning'
+              : 'badge badge-success';
+          const badgeText = isRevoked
+            ? t.detail.revokedVersion
+            : ver.state === 'yanked'
+              ? t.detail.yankedVersion
+              : t.detail.listedVersion;
+          return (
+            <div class="version-item" data-version-row={ver.version}>
+              <div class="version-item-head">
+                <div>
+                  <strong class="mono">v{ver.version}</strong> · <code>{ver.hostRange}</code>
+                </div>
+                <span class={badgeClass} data-version-badge={ver.version}>{badgeText}</span>
+              </div>
+              <div class="meta-facts">
+                {ver.environments.map(env => (
+                  <span>{t.environments[env]}</span>
+                ))}
+                <span class="mono">{ver.manifestSha256.slice(0, 28)}…</span>
+              </div>
+              {ver.state === 'yanked' && ver.yankedReason && (
+                <p class="section-note">
+                  <strong>{t.detail.yankedReasonLabel}:</strong> {ver.yankedReason}
+                </p>
+              )}
+              <div class="section-note" data-version-rev-note={ver.version} hidden={!isRevoked}>
+                {ver.revocations.map(r => (
+                  <div>
+                    <code>{r.ruleId}</code> · {t.revocationReasons[r.reason]} — {r.notice}
+                  </div>
+                ))}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  </div>
+
+  <aside class="surface-card handoff-sidebar" aria-labelledby="handoff-title">
+    <h2 id="handoff-title">{t.detail.handoffTitle}</h2>
+
+    <div class="handoff-form">
+      <div class="field-group">
+        <label for="handoff-version-select">{t.detail.versionSelectLabel}</label>
+        <select id="handoff-version-select" class="select-input">
+          {pkg.versions.map(v => (
+            <option value={v.version} selected={v.version === defaultEntry.version}>
+              v{v.version} ({v.revocations.length > 0
+                ? t.detail.revokedVersion
+                : v.state === 'yanked'
+                  ? t.detail.yankedVersion
+                  : t.detail.listedVersion})
+            </option>
+          ))}
+        </select>
+      </div>
+
+      <div class="field-group">
+        <label for="handoff-host-input">{t.detail.hostOriginLabel}</label>
+        <div class="host-edit-row">
+          <input
+            id="handoff-host-input"
+            class="text-input"
+            type="url"
+            value={DEFAULT_WEB_HOST}
+          />
+          <button type="button" id="handoff-host-save" class="copy-btn">{t.detail.hostSaveBtn}</button>
+          <button type="button" id="handoff-host-reset" class="copy-btn">{t.detail.hostResetBtn}</button>
+        </div>
+        <span class="field-hint">{t.detail.hostOriginHint}</span>
+        <span id="handoff-host-feedback" class="field-hint" hidden></span>
+      </div>
+
+      <div id="handoff-guard-banner" class="alert-box alert-warning" hidden></div>
+
+      <div class="handoff-actions">
+        <a
+          id="handoff-web-btn"
+          class="btn btn-primary"
+          href={defaultWebHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-disabled={defaultWebHref ? undefined : 'true'}
+        >
+          {t.detail.openInWebBtn}
+        </a>
+
+        <a
+          id="handoff-download-btn"
+          class="btn"
+          href={defaultDownloadHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-disabled={defaultDownloadHref ? undefined : 'true'}
+        >
+          {t.detail.downloadZipBtn}
+        </a>
+
+        <a
+          id="handoff-desktop-btn"
+          class="btn btn-subtle"
+          href={defaultDesktopHref}
+          aria-disabled={defaultDesktopHref ? undefined : 'true'}
+        >
+          {t.detail.openInDesktopBtn}
+        </a>
+      </div>
+
+      <p class="field-hint">{t.detail.downloadHintWeb}</p>
+      <p class="field-hint">{t.detail.hostUnwiredNotice}</p>
+    </div>
+  </aside>
+</div>
+
+<script type="application/json" id="pkg-detail-data" set:html={safeDetailJson}></script>
+<script>
+  import '../scripts/pkg-handoff';
+</script>

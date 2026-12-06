@@ -1,0 +1,27 @@
+{
+  "name": "weftale-extension-shop",
+  "private": true,
+  "type": "module",
+  "description": "weftale 扩展商店协议校验基础",
+  "engines": {
+    "node": ">=26.14.0"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/protocol/index.d.mts",
+      "import": "./src/protocol/index.mjs"
+    },
+    "./installer": {
+      "types": "./src/installer/index.d.mts",
+      "import": "./src/installer/index.mjs"
+    }
+  },
+  "bin": {
+    "weftale-shop": "./src/cli/weftale-shop.mjs"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs",
+    "check": "node scripts/registry-check.mjs",
+    "shop": "node src/cli/weftale-shop.mjs"
+  }
+}

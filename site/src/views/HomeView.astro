@@ -1,0 +1,112 @@
+---
+import PackageCard from '../components/PackageCard.astro';
+import CopyField from '../components/CopyField.astro';
+import { MESSAGES, type Locale } from '../lib/i18n';
+import type { VerifiedShopSnapshot } from '../lib/snapshot';
+
+interface Props {
+  locale: Locale;
+  snapshot: VerifiedShopSnapshot;
+}
+
+const { locale, snapshot } = Astro.props;
+const t = MESSAGES[locale];
+const head = snapshot.signedHead.signed;
+const rev = snapshot.signedRevocationList.signed;
+const kinds = ['datapack', 'resourcepack', 'plugin', 'mod', 'bundle'] as const;
+const envs = ['browser', 'desktop'] as const;
+---
+<section class="hero-grid">
+  <div class="hero-main">
+    <h1>{t.home.heroTitle}</h1>
+    <p class="hero-lead">{t.home.heroLead}</p>
+
+    <form class="hero-search" action={`/${locale}/browse/`} method="get">
+      <input
+        class="text-input hero-search-input"
+        type="search"
+        name="q"
+        placeholder={t.home.searchPlaceholder}
+        aria-label={t.browse.searchLabel}
+      />
+      <button class="btn btn-primary" type="submit">{t.home.searchButton}</button>
+      <a class="btn" href={`/${locale}/browse/`}>{t.home.browseAll}</a>
+    </form>
+  </div>
+
+  <aside class="audit-plate" aria-labelledby="home-verify-plate-title">
+    <div class="audit-plate-header">
+      <h2 id="home-verify-plate-title">{t.home.verifyPlateTitle}</h2>
+      <span id="live-plate-badge" class="badge badge-accent">SSG</span>
+    </div>
+
+    <div class="plate-grid">
+      <div class="plate-row">
+        <span class="plate-label">{t.home.verifyPlateRoot}</span>
+        <strong id="live-plate-root" class="mono">v{head.rootVersion}</strong>
+      </div>
+      <div class="plate-row">
+        <span class="plate-label">{t.home.verifyPlateCatalog}</span>
+        <strong id="live-plate-cat" class="mono">#{head.sequence}</strong>
+      </div>
+      <div class="plate-row">
+        <span class="plate-label">{t.home.verifyPlateRevocation}</span>
+        <strong id="live-plate-rev" class="mono">#{rev.sequence}</strong>
+      </div>
+      <div class="plate-row">
+        <span class="plate-label">{t.home.verifyPlateExpires}</span>
+        <span id="live-plate-exp" class="mono">{head.expiresAt}</span>
+      </div>
+      <div class="plate-row">
+        <span class="plate-label">{t.home.verifyPlateListedCount}</span>
+        <strong id="live-plate-count" class="mono">{snapshot.index.listedCount}</strong>
+      </div>
+      <div class="plate-row">
+        <span class="plate-label">Head SHA-256</span>
+        <CopyField value={snapshot.headSha256} locale={locale} />
+      </div>
+    </div>
+
+    <div class="env-rail">
+      <a class="pkg-card-link" href={`/${locale}/trust/`}>{t.home.verifyPlateLink}</a>
+    </div>
+  </aside>
+</section>
+
+<section class="section-block" aria-labelledby="tiers-heading">
+  <div class="section-head">
+    <h2 id="tiers-heading">{t.home.tiersHeading}</h2>
+  </div>
+  <div class="tier-rail">
+    {kinds.map(kind => (
+      <a class="tier-tile" href={`/${locale}/browse/?kind=${kind}`}>
+        <strong>{t.kinds[kind].label} ({t.kinds[kind].short})</strong>
+        <span>{t.kinds[kind].description}</span>
+      </a>
+    ))}
+  </div>
+
+  <div class="env-rail" aria-label={t.home.envHeading}>
+    {envs.map(env => (
+      <a class="pill-link" href={`/${locale}/browse/?env=${env}`}>
+        {t.environments[env]}
+      </a>
+    ))}
+  </div>
+</section>
+
+<section class="section-block" aria-labelledby="featured-heading">
+  <div class="section-head">
+    <h2 id="featured-heading">{t.home.featuredHeading}</h2>
+    <p class="section-note">{t.home.featuredNote}</p>
+  </div>
+  {snapshot.index.featured.length === 0 ? (
+    <div class="surface-card">{t.home.noFeatured}</div>
+  ) : (
+    <div class="pkg-grid">
+      {snapshot.index.featured.map(card => (
+        <PackageCard card={card} locale={locale} />
+      ))}
+    </div>
+  )}
+</section>

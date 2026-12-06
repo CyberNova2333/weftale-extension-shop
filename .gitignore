@@ -1,0 +1,6 @@
+site/node_modules/
+site/dist/
+site/.astro/
+site/.demo-v1/
+*.pem
+.DS_Store

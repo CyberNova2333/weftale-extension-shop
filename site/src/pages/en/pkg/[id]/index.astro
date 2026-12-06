@@ -1,0 +1,33 @@
+---
+import ShopLayout from '../../../../layouts/ShopLayout.astro';
+import PackageDetailView from '../../../../views/PackageDetailView.astro';
+import { MESSAGES } from '../../../../lib/i18n';
+import { getVerifiedShopSnapshot, type EnrichedPackage } from '../../../../lib/snapshot';
+
+export async function getStaticPaths() {
+  const snapshot = await getVerifiedShopSnapshot();
+  return snapshot.packages.map(pkg => ({
+    params: { id: pkg.id },
+    props: { pkg },
+  }));
+}
+
+interface Props {
+  pkg: EnrichedPackage;
+}
+
+const locale = 'en' as const;
+const { pkg } = Astro.props;
+const snapshot = await getVerifiedShopSnapshot();
+const t = MESSAGES[locale];
+---
+<ShopLayout
+  locale={locale}
+  title={`${pkg.card.name} (${pkg.id}) · ${t.brandName}`}
+  description={pkg.card.summary}
+  activeNav="detail"
+  snapshot={snapshot}
+  currentPath={`/en/pkg/${encodeURIComponent(pkg.id)}/`}
+>
+  <PackageDetailView locale={locale} pkg={pkg} snapshot={snapshot} />
+</ShopLayout>

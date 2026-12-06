@@ -1,0 +1,94 @@
+---
+import limits from '../../../policy/admission/limits.json';
+import taxonomy from '../../../policy/taxonomy/categories.json';
+import CopyField from '../components/CopyField.astro';
+import { MESSAGES, type Locale } from '../lib/i18n';
+
+interface Props {
+  locale: Locale;
+}
+
+const { locale } = Astro.props;
+const t = MESSAGES[locale];
+
+const safePolicyData = JSON.stringify({
+  locale,
+  limits,
+  categories: taxonomy.categories.map(c => c.id),
+})
+  .replaceAll('<', '\\u003c')
+  .replaceAll('>', '\\u003e')
+  .replaceAll('&', '\\u0026');
+---
+<header class="page-intro">
+  <h1>{t.publish.heading}</h1>
+  <p>{t.publish.lead}</p>
+</header>
+
+<section class="section-block" aria-labelledby="steps-heading">
+  <div class="section-head">
+    <h2 id="steps-heading">{t.publish.stepsHeading}</h2>
+  </div>
+  <div class="steps-grid">
+    <article class="surface-card">
+      <h3>{t.publish.step1Title}</h3>
+      <p class="section-note">{t.publish.step1Desc}</p>
+      <CopyField value="npm run shop -- inspect-zip ./my-pack.zip --environments browser,desktop" locale={locale} />
+    </article>
+    <article class="surface-card">
+      <h3>{t.publish.step2Title}</h3>
+      <p class="section-note">{t.publish.step2Desc}</p>
+      <CopyField
+        value="npm run shop -- propose ./my-pack.zip --key ~/keys/pub.pem --publisher-name 'Workshop' --category story --license MIT --host-range '>=0.1.0 <1.0.0' --environments browser,desktop --repo https://github.com/you/ext --commit <40-hex> --prebuilt-url https://github.com/you/ext/releases/download/v1.0.0/pack.zip --out proposal.json"
+        locale={locale}
+      />
+    </article>
+    <article class="surface-card">
+      <h3>{t.publish.step3Title}</h3>
+      <p class="section-note">{t.publish.step3Desc}</p>
+      <CopyField value="submissions/<namespace>/<id>-<version>.json" locale={locale} />
+    </article>
+  </div>
+</section>
+
+<section class="audit-plate" aria-labelledby="validator-heading">
+  <div class="audit-plate-header">
+    <div>
+      <h2 id="validator-heading">{t.publish.validatorHeading}</h2>
+      <p class="section-note">{t.publish.validatorDesc}</p>
+    </div>
+    <span id="publish-status-badge" class="badge">{t.publish.resultIdle}</span>
+  </div>
+
+  <div class="plate-grid">
+    <div id="publish-dropzone" class="dropzone" tabindex="0">
+      <p>{t.publish.dropzoneHint}</p>
+      <label class="btn btn-subtle" for="publish-file-input">{t.publish.chooseFileBtn}</label>
+      <input id="publish-file-input" type="file" accept=".json,application/json" hidden />
+    </div>
+
+    <div class="field-group">
+      <label for="publish-json-input">{t.publish.textareaLabel}</label>
+      <textarea
+        id="publish-json-input"
+        class="textarea-input"
+        placeholder={t.publish.textareaPlaceholder}
+      ></textarea>
+    </div>
+
+    <div class="host-edit-row">
+      <button type="button" id="publish-validate-btn" class="btn btn-primary">{t.publish.validateBtn}</button>
+      <button type="button" id="publish-clear-btn" class="btn btn-subtle">{t.publish.clearBtn}</button>
+    </div>
+
+    <div id="publish-result-box" class="alert-box" hidden>
+      <strong id="publish-result-title"></strong>
+      <ul id="publish-diagnostics" class="diag-list"></ul>
+    </div>
+  </div>
+</section>
+
+<script type="application/json" id="publish-policy-data" set:html={safePolicyData}></script>
+<script>
+  import '../scripts/publish-validator';
+</script>

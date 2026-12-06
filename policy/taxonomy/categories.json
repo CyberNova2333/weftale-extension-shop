@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "categories": [
+    {
+      "id": "story",
+      "label": { "zh-CN": "剧情与剧本", "en": "Stories & Scenarios" },
+      "description": { "zh-CN": "完整剧情数据包、章节番外与交互剧本", "en": "Scenario datapacks, side chapters, and interactive scripts" }
+    },
+    {
+      "id": "theme",
+      "label": { "zh-CN": "界面与皮肤", "en": "Themes & Skins" },
+      "description": { "zh-CN": "控件级 UI 皮肤资源包、字体与排版主题", "en": "Control-level UI skins, typography, and layout themes" }
+    },
+    {
+      "id": "media",
+      "label": { "zh-CN": "音画素材包", "en": "Media & Assets" },
+      "description": { "zh-CN": "立绘、背景、BGM、音效与语音资源包", "en": "Portraits, backgrounds, BGM, sound effects, and voice packs" }
+    },
+    {
+      "id": "i18n",
+      "label": { "zh-CN": "多语言本地化", "en": "Localization" },
+      "description": { "zh-CN": "剧情与界面多语言翻译包", "en": "Translation packs and multi-language tables" }
+    },
+    {
+      "id": "gameplay",
+      "label": { "zh-CN": "玩法与系统", "en": "Gameplay Systems" },
+      "description": { "zh-CN": "战斗、收集、探索、养成与玩法扩展", "en": "Battle, collection, exploration, and gameplay extensions" }
+    },
+    {
+      "id": "command",
+      "label": { "zh-CN": "演出与脚本指令", "en": "Script Commands" },
+      "description": { "zh-CN": "扩展剧本指令集与配套编辑器积木提示", "en": "Custom script command plugins and editor hint mods" }
+    },
+    {
+      "id": "codec",
+      "label": { "zh-CN": "隔离翻译解码器", "en": "Isolated Codecs" },
+      "description": { "zh-CN": "在沙箱 Worker 内解码外部输入格式的翻译器插件", "en": "Sandboxed translator codec plugins for external formats" }
+    },
+    {
+      "id": "editor",
+      "label": { "zh-CN": "创作工坊扩展", "en": "Editor Extensions" },
+      "description": { "zh-CN": "面向 Author 创作工作台的节点提示与视图扩展", "en": "Node hint mods and studio extensions for Author" }
+    },
+    {
+      "id": "utility",
+      "label": { "zh-CN": "工具与输入方案", "en": "Utilities & Input" },
+      "description": { "zh-CN": "输入方案、无障碍增强与辅助工具", "en": "Input schemes, accessibility enhancements, and utilities" }
+    },
+    {
+      "id": "bundle",
+      "label": { "zh-CN": "整项目分发包", "en": "Project Bundles" },
+      "description": { "zh-CN": "聚合剧情、资源与可选命令插件的整项目 Bundle", "en": "Full-project bundles combining story, assets, and command plugins" }
+    }
+  ]
+}

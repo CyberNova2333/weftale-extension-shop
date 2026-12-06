@@ -1,0 +1,20 @@
+---
+import ShopLayout from '../../../layouts/ShopLayout.astro';
+import PublishView from '../../../views/PublishView.astro';
+import { MESSAGES } from '../../../lib/i18n';
+import { getVerifiedShopSnapshot } from '../../../lib/snapshot';
+
+const locale = 'en' as const;
+const t = MESSAGES[locale].publish;
+const snapshot = await getVerifiedShopSnapshot();
+---
+<ShopLayout
+  locale={locale}
+  title={t.pageTitle}
+  description={t.pageDesc}
+  activeNav="publish"
+  snapshot={snapshot}
+  currentPath="/en/publish/"
+>
+  <PublishView locale={locale} />
+</ShopLayout>
