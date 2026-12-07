@@ -37,7 +37,7 @@
 
 ### 2.2 `weftale` 独立信任源（建议 `src/trust/registry-vault.ts` + 扩展 `src/trust/page.ts`）
 
-运行于 `https://trust-weftale.cbnv.me`（Web）或 `trust://localhost`（Tauri），直接复用本仓 [`src/protocol/index.mjs`](../src/protocol/index.mjs)、[`src/state/controller.mjs`](../src/state/controller.mjs)、[`src/storage/indexeddb.mjs`](../src/storage/indexeddb.mjs) 与 [`src/installer/`](../src/installer/index.mjs)：
+运行于 `https://trust.weftale.cbnv.me`（Web）或 `trust://localhost`（Tauri），直接复用本仓 [`src/protocol/index.mjs`](../src/protocol/index.mjs)、[`src/state/controller.mjs`](../src/state/controller.mjs)、[`src/storage/indexeddb.mjs`](../src/storage/indexeddb.mjs) 与 [`src/installer/`](../src/installer/index.mjs)：
 
 1. **密码学适配（遵守 `weftale/AGENTS.md` 依赖清单，不新增第三方库）**：
    - 构造 `verifyFallback` 调用主仓已核准依赖 `@noble/post-quantum 0.7.1`（覆盖 `ML-DSA-65` 与 `SLH-DSA-SHA2-192s`），注入 [`BootResult.registry.host.verifyFallback`](../../weftale/src/host/shared/registry-context.ts)；原生 WebCrypto 仅当返回 `NotSupportedError` 时回退。

@@ -26,7 +26,7 @@
 2. **四档扩展与单文件 ESM 约束**：[`weftale/src/core/kernel/manifest.ts`](../../weftale/src/core/kernel/manifest.ts) 要求代码单元 `code/` 下有且仅有一个打包后的 ESM 入口，必须声明 `persistence`；[`inspect.ts`](../../weftale/src/core/kernel/inspect.ts) 对全包文件表做 JCS 后计算 `archiveHash`。`Author` 的剧情/媒体/多语言/皮肤/整项目 `bundle` 与扩展工坊均已落地，创作者可直接生成标准单元与 `ML-DSA-65` 签名包。
 3. **执行隔离与双源 CSP 硬约束**：
    - 仅 `translate:codec@1` 运行在 `sandbox="allow-scripts"` 不透明源 iframe + 专用 Worker；普通 `plugin`/`mod` 与框架处于**同一 JavaScript realm**；`caps:net-fetch` 当前不可用。
-   - [`weftale/build/web-origins.ts`](../../weftale/build/web-origins.ts) 将 Web 端拆分为外壳源（`https://weftale.cbnv.me`）与独立信任源（`https://trust-weftale.cbnv.me`）：**外壳 `shellCsp` 固定 `connect-src 'self'`**，**信任源 `trustCsp` 允许 `connect-src 'self' https:` 且 `frame-ancestors ${origins.shell}`**。因此 Web 端对商店元数据与校验的 HTTPS 请求天然落在独立信任源，**无需放宽外壳源 CSP**。
+   - [`weftale/build/web-origins.ts`](../../weftale/build/web-origins.ts) 将 Web 端拆分为外壳源（`https://weftale.cbnv.me`）与独立信任源（`https://trust.weftale.cbnv.me`）：**外壳 `shellCsp` 固定 `connect-src 'self'`**，**信任源 `trustCsp` 允许 `connect-src 'self' https:` 且 `frame-ancestors ${origins.shell}`**。因此 Web 端对商店元数据与校验的 HTTPS 请求天然落在独立信任源，**无需放宽外壳源 CSP**。
 4. **P1 与 P2 既有成果**：
    - 本仓 P1 协议校验核心（[`src/protocol/`](../src/protocol/index.mjs)）已完成 18 类对象检查、`ML-DSA-65` / `SLH-DSA-SHA2-192s` 验签、JCS 与严格 SemVer 校验（104 项测试）。
    - 本仓 P2 状态控制器（[`src/state/controller.mjs`](../src/state/controller.mjs)）与 IndexedDB CAS（[`src/storage/indexeddb.mjs`](../src/storage/indexeddb.mjs)，`adv-registry-v1` 库）已实现，共 141 项 Node 测试通过；双页面 IndexedDB 浏览器报告与 `weftale` 侧 Linux WebKitGTK 契约仍待 P2 收尾实测（见 [`p2-implementation-report.md`](p2-implementation-report.md)）。
@@ -48,7 +48,7 @@ flowchart TB
 
   subgraph WEB["Weftale Web 双源宿主"]
     SHELL["外壳源 (https://weftale.cbnv.me)\nCSP connect-src: 'self'\n解析 #InstallIntent · 协调器调 loadManaged"]
-    TRUST["独立信任源 (https://trust-weftale.cbnv.me)\nCSP connect-src: 'self' https:\n拉取验签 /v1/ · adv-registry-v1 CAS · 用户确认 · 本地 ZIP 绑定核验"]
+    TRUST["独立信任源 (https://trust.weftale.cbnv.me)\nCSP connect-src: 'self' https:\n拉取验签 /v1/ · adv-registry-v1 CAS · 用户确认 · 本地 ZIP 绑定核验"]
   end
 
   subgraph TAURI["Weftale Tauri 2 原生宿主"]
@@ -72,7 +72,7 @@ flowchart TB
 
 1. **四源互不共享存储**：
    - `weftale.cbnv.me`（外壳 Origin）：运行玩家与创作者界面、PixiJS 舞台及同 realm 扩展代码；**拿不到**商店信任存储或签发 `permit` 的私密能力。
-   - `trust-weftale.cbnv.me`（宿主独立信任 Origin）：承载 `adv-registry-v1` IndexedDB CAS、用户本次操作批准 UI 及原生文件选择校验；被外壳通过 `iframe` 沙箱边界隔离。
+   - `trust.weftale.cbnv.me`（宿主独立信任 Origin）：承载 `adv-registry-v1` IndexedDB CAS、用户本次操作批准 UI 及原生文件选择校验；被外壳通过 `iframe` 沙箱边界隔离。
    - `shop.weftale.cbnv.me`（商店 Origin）：**完全非受信的公开展示源**。即使商店 UI 遭到污染，它既无法读写宿主的 `adv-registry-v1` 或 `TrustStoreData`，也无法通过 `#InstallIntent` URL 伪造用户同意。自定义子域同时避免与账号下其他 `cybernova2333.github.io/*` 项目页共享同一个 Origin。
    - `github.com/.../releases/download/ext-<id>-release/`（归档托管源）：仅作为受内容寻址密码学摘要保护的不可变字节仓库，不托管可执行网页或信任状态。
 2. **零放宽外壳 CSP**：保持 `weftale` 外壳页 `connect-src 'self'`，禁止加载外部商店脚本或直连任意 HTTPS 归档地址。
@@ -141,7 +141,7 @@ flowchart TB
 | 运行端 | 元数据与吊销获取 | ZIP 归档获取方式 | 密码学验证与装载路径 |
 | --- | --- | --- | --- |
 | **Tauri 2 原生宿主（桌面 / Android）** | Rust 原生层直拉 `https://shop.weftale.cbnv.me/v1/...`（或由独立 `trust` 源拉取后交验） | **一键直装**：Rust 原生 HTTP 客户端不受浏览器 CORS 限制，校验仅允许跳转至固定白名单域名（`github.com` → `release-assets.githubusercontent.com` / `objects.githubusercontent.com` 等经核实节点），按 `Manifest.artifact.bytes` 严格限流下载 | 下载完成后在 Rust/可信宿主内校验精确长度、`artifact.sha256`、全单元 `archiveHash` 与用户本次批准，交付 `loadManaged(bytes, permit)` |
-| **纯浏览器 Web 宿主**（零外部代理基线） | 独立信任源 `https://trust-weftale.cbnv.me` 经 `trustCsp` (`connect-src 'self' https:`) 直接对 Pages 发起简单 CORS `GET`（`redirect: 'error'`），在浏览器本地完成根链、目录闭包、`Manifest` 双签与吊销全集验签 | **受管本地下载闭环**：① 用户在商店或宿主信任确认页点击标准的原生下载链接（`<a href="https://github.com/.../releases/download/ext-<id>-release/<sha256hex>.zip" rel="noopener">`），浏览器原生下载不触发 CORS `fetch`；② 用户在宿主独立信任确认页选择/拖入该本地 ZIP；③ 信任页按**已验签的 `Manifest`** 核对精确 `bytes`、`artifact.sha256` 与每单元 `archiveHash` | 校验完全匹配后，由同一可信协调器注入本地只读字节并签发 `permit` 调用 `KernelControl.loadManaged(bytes, permit)`；**若用户选错包、版本不符或下载文件被改字节，直接以 `HASH_MISMATCH` 拒绝，绝不退化为未受管手动导入** |
+| **纯浏览器 Web 宿主**（零外部代理基线） | 独立信任源 `https://trust.weftale.cbnv.me` 经 `trustCsp` (`connect-src 'self' https:`) 直接对 Pages 发起简单 CORS `GET`（`redirect: 'error'`），在浏览器本地完成根链、目录闭包、`Manifest` 双签与吊销全集验签 | **受管本地下载闭环**：① 用户在商店或宿主信任确认页点击标准的原生下载链接（`<a href="https://github.com/.../releases/download/ext-<id>-release/<sha256hex>.zip" rel="noopener">`），浏览器原生下载不触发 CORS `fetch`；② 用户在宿主独立信任确认页选择/拖入该本地 ZIP；③ 信任页按**已验签的 `Manifest`** 核对精确 `bytes`、`artifact.sha256` 与每单元 `archiveHash` | 校验完全匹配后，由同一可信协调器注入本地只读字节并签发 `permit` 调用 `KernelControl.loadManaged(bytes, permit)`；**若用户选错包、版本不符或下载文件被改字节，直接以 `HASH_MISMATCH` 拒绝，绝不退化为未受管手动导入** |
 | **未来可选 Web 直装加速**（阶段 4） | 不变 | 若未来在 `shop.weftale.cbnv.me/v1/blobs/sha256/<hex>.zip` 挂载自有域名只读对象存储镜像或无状态边缘转发层（输出 `ACAO: *`、200 直出零重定向） | 因为 `Manifest.artifact.url` 始终保留 `/v1/blobs/sha256/<hex>.zip`，**历史包无需重签、P1/P2 代码零修改**即可让 Web 端平滑升级为纯浏览器一键直装 |
 
 ---
