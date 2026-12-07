@@ -1,8 +1,10 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
+import { execFile } from 'node:child_process';
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { promisify } from 'node:util';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -486,6 +488,56 @@ describe('控制面与 GitHub Pages 发布管线', () => {
       assert.equal(manifestChecked.document.signed.id, 'paper.alpha');
     } finally {
       server?.close();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('ci-stage fetch-state succeeds cleanly on initial bootstrap when baseUrl is unreachable and no previous ledger exists', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'shop-fetch-bootstrap-'));
+    try {
+      const repoRoot = join(tmp, 'repo');
+      const workDir = join(tmp, 'work');
+      await mkdir(join(repoRoot, 'trust/roots'), { recursive: true });
+      const { rootDocument } = makeRootAndKeys(Date.now());
+      await writeFile(join(repoRoot, 'trust/roots/1.json'), canonicalize(rootDocument), 'utf8');
+
+      // 获取一个已关闭的回环端口以确保 fetch 触发网络错误
+      const closedPort = await new Promise((resolvePort, rejectPort) => {
+        const s = createServer();
+        s.once('error', rejectPort);
+        s.listen(0, '127.0.0.1', () => {
+          const { port } = s.address();
+          s.close(() => resolvePort(port));
+        });
+      });
+
+      const env = { ...process.env };
+      delete env.GITHUB_REPOSITORY;
+      delete env.GH_TOKEN;
+      delete env.GITHUB_TOKEN;
+      const execFileAsync = promisify(execFile);
+      const { stdout } = await execFileAsync(
+        process.execPath,
+        [
+          resolve(REPO_ROOT, 'tools/pipeline/ci-stage.mjs'),
+          'fetch-state',
+          '--repo-root',
+          repoRoot,
+          '--work-dir',
+          workDir,
+          '--base-url',
+          `http://127.0.0.1:${closedPort}`,
+        ],
+        { env },
+      );
+      const res = JSON.parse(stdout);
+      assert.equal(res.ok, true);
+      assert.equal(res.hasPreviousLedger, false);
+      assert.equal(res.hasLive, false);
+      assert.equal(res.renewCatalog, true);
+      assert.equal(JSON.parse(await readFile(join(workDir, 'previous-ledger.json'), 'utf8')), null);
+      assert.equal(JSON.parse(await readFile(join(workDir, 'live-watermark.json'), 'utf8')), null);
+    } finally {
       await rm(tmp, { recursive: true, force: true });
     }
   });

@@ -290,32 +290,6 @@ async function fetchStateCmd(opts) {
 
   const root = await loadLatestRoot(repoRoot);
   const now = Date.now();
-  let liveWatermark = null;
-  let headExpiresMs = 0;
-
-  if (baseUrl) {
-    const headRes = await fetch(new URL('/v1/head.json', baseUrl).href, { cache: 'no-cache', redirect: 'error' });
-    const revRes = await fetch(new URL('/v1/revocations.json', baseUrl).href, { cache: 'no-cache', redirect: 'error' });
-    if (headRes.status === 200 && revRes.status === 200) {
-      const headBytes = new Uint8Array(await headRes.arrayBuffer());
-      const revBytes = new Uint8Array(await revRes.arrayBuffer());
-      const head = await acceptCatalogHead(headBytes, { trustedRoot: root, now, fallback: nodeVerifyFallback });
-      const rev = await acceptRevocationList(revBytes, {
-        trustedRoot: root,
-        minSequence: head.document.signed.minRevocationSequence,
-        now,
-        fallback: nodeVerifyFallback,
-      });
-      headExpiresMs = Date.parse(head.document.signed.expiresAt);
-      liveWatermark = {
-        catalogSequence: head.watermark.sequence,
-        revocationSequence: rev.watermark.sequence,
-        headSha256: head.sha256,
-        revocationSha256: rev.sha256,
-      };
-    }
-  }
-
   let previousLedger = null;
   const existingFiles = new Map();
   let ledgerRels = [];
@@ -372,6 +346,38 @@ async function fetchStateCmd(opts) {
       }
     }
   }
+
+  let liveWatermark = null;
+  let headExpiresMs = 0;
+
+  if (baseUrl) {
+    try {
+      const headRes = await fetch(new URL('/v1/head.json', baseUrl).href, { cache: 'no-cache', redirect: 'error' });
+      const revRes = await fetch(new URL('/v1/revocations.json', baseUrl).href, { cache: 'no-cache', redirect: 'error' });
+      if (headRes.status === 200 && revRes.status === 200) {
+        const headBytes = new Uint8Array(await headRes.arrayBuffer());
+        const revBytes = new Uint8Array(await revRes.arrayBuffer());
+        const head = await acceptCatalogHead(headBytes, { trustedRoot: root, now, fallback: nodeVerifyFallback });
+        const rev = await acceptRevocationList(revBytes, {
+          trustedRoot: root,
+          minSequence: head.document.signed.minRevocationSequence,
+          now,
+          fallback: nodeVerifyFallback,
+        });
+        headExpiresMs = Date.parse(head.document.signed.expiresAt);
+        liveWatermark = {
+          catalogSequence: head.watermark.sequence,
+          revocationSequence: rev.watermark.sequence,
+          headSha256: head.sha256,
+          revocationSha256: rev.sha256,
+        };
+      }
+    } catch (err) {
+      // 首次引导阶段（尚无任何历史账本）允许公网域名或 Pages 尚未就绪；已有历史账本时必须严格 fail-closed
+      if (previousLedger !== null) throw err;
+    }
+  }
+
   await writeDistTree(join(workDir, 'dist'), existingFiles);
   await writeFile(join(workDir, 'previous-ledger.json'), JSON.stringify(previousLedger), 'utf8');
   await writeFile(join(workDir, 'live-watermark.json'), JSON.stringify(liveWatermark), 'utf8');
