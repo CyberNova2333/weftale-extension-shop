@@ -163,12 +163,43 @@ async function verifyOne(signed, signature, key, role, env) {
   if (!env.subtle || typeof env.subtle.importKey !== 'function' || typeof env.subtle.verify !== 'function') {
     fail('CRYPTO_UNAVAILABLE', '当前环境没有原生验签接口');
   }
-  let valid;
+  let nativeKey;
+  let unsupported = false;
   try {
-    const nativeKey = await env.subtle.importKey('raw-public', parts.publicKey, { name: parts.profile.name }, false, ['verify']);
-    valid = await env.subtle.verify({ name: parts.profile.name }, nativeKey, parts.signature, message);
+    nativeKey = await env.subtle.importKey('raw-public', parts.publicKey, { name: parts.profile.name }, false, ['verify']);
   } catch (error) {
-    if (error?.name !== 'NotSupportedError') fail('SIGNATURE_INVALID', '原生验签失败');
+    if (error?.name === 'NotSupportedError') {
+      unsupported = true;
+    } else if (error?.name === 'TypeError') {
+      // WebKit / Safari 在 WebIDL KeyFormat 枚举校验阶段即因不认识 raw-public 抛出 TypeError；
+      // 仅当以标准 raw 格式二次探测明确返回 NotSupportedError 时，才确认为引擎不支持该后量子算法。
+      let probeUnsupported = false;
+      try {
+        await env.subtle.importKey('raw', parts.publicKey, { name: parts.profile.name }, false, ['verify']);
+      } catch (probeError) {
+        if (probeError?.name === 'NotSupportedError') probeUnsupported = true;
+      }
+      if (probeUnsupported) unsupported = true;
+      else fail('SIGNATURE_INVALID', '原生验签失败');
+    } else {
+      fail('SIGNATURE_INVALID', '原生验签失败');
+    }
+  }
+
+  let valid;
+  if (!unsupported) {
+    try {
+      valid = await env.subtle.verify({ name: parts.profile.name }, nativeKey, parts.signature, message);
+    } catch (error) {
+      if (error?.name === 'NotSupportedError') {
+        unsupported = true;
+      } else {
+        fail('SIGNATURE_INVALID', '原生验签失败');
+      }
+    }
+  }
+
+  if (unsupported) {
     if (!env.fallback) fail('CRYPTO_UNAVAILABLE', '当前环境不支持指定算法，且未配置可信兼容验签器');
     try {
       valid = await env.fallback({

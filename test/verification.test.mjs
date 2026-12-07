@@ -129,6 +129,40 @@ test('NotSupportedError才可调用可信后端，缺后端或非true结果拒�
   await assert.rejects(verifySignature(...args, { subtle, fallback: async () => false }), errorCode('SIGNATURE_INVALID'));
 });
 
+test('WebKit raw-public TypeError经raw二次探测确认NotSupportedError后才回退，通用TypeError永不回退', async () => {
+  const args = [f.manifest.signed, f.manifest.signatures[0], f.keys.publisher.descriptor];
+  const webkitSubtle = nativeWith({
+    importKey: async (format) => {
+      if (format === 'raw-public') throw new TypeError('Invalid keyFormat raw-public');
+      throw new DOMException('unsupported algorithm', 'NotSupportedError');
+    },
+  });
+  await assert.rejects(verifySignature(...args, { subtle: webkitSubtle }), errorCode('CRYPTO_UNAVAILABLE'));
+  assert.equal(await verifySignature(...args, { subtle: webkitSubtle, fallback: nodeFallback }), true);
+
+  const tampered = clone(f.manifest.signatures[0]);
+  const rawSig = Buffer.from(tampered.value, 'base64url');
+  rawSig[0] ^= 1;
+  tampered.value = rawSig.toString('base64url');
+  await assert.rejects(
+    verifySignature(f.manifest.signed, tampered, f.keys.publisher.descriptor, { subtle: webkitSubtle, fallback: nodeFallback }),
+    errorCode('SIGNATURE_INVALID'),
+  );
+
+  const genericTypeErrorSubtle = nativeWith({
+    importKey: async () => { throw new TypeError('unexpected generic type error'); },
+  });
+  let calls = 0;
+  await assert.rejects(
+    verifySignature(...args, {
+      subtle: genericTypeErrorSubtle,
+      fallback: async () => { calls++; return true; },
+    }),
+    errorCode('SIGNATURE_INVALID'),
+  );
+  assert.equal(calls, 0);
+});
+
 test('可信回退用真实密码库拒绝被篡改的ML-DSA签名', async () => {
   const signature = clone(f.manifest.signatures[0]);
   const bytes = Buffer.from(signature.value, 'base64url');

@@ -77,7 +77,13 @@ export function parseInstallIntentUrl(rawUrl) {
     }
     paramText = parsed.hash;
   } else if (parsed.protocol === 'weftale:') {
-    if (parsed.hostname !== 'install' || (parsed.pathname && parsed.pathname !== '/')) {
+    const modernOk =
+      parsed.hostname === 'install' && !parsed.port && (parsed.pathname === '' || parsed.pathname === '/');
+    const legacyOpaqueOk =
+      parsed.hostname === '' &&
+      !parsed.port &&
+      (parsed.pathname === '//install' || parsed.pathname === '//install/');
+    if (!modernOk && !legacyOpaqueOk) {
       fail('INVALID_INTENT', 'weftale:// 深链入口必须为 install');
     }
     if (parsed.hash) {

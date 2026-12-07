@@ -247,12 +247,66 @@ describe('P3 intent & challenge broker', () => {
       'weftale://install?v=1&registry=weftale.official&id=atelier.amber-folio&version=1.2.0',
     );
     assert.equal(deepIntent.id, 'atelier.amber-folio');
+    const deepSlashIntent = parseInstallIntentUrl(
+      'weftale://install/?v=1&registry=weftale.official&id=atelier.amber-folio&version=1.2.0',
+    );
+    assert.equal(deepSlashIntent.id, 'atelier.amber-folio');
 
     assert.throws(() => parseInstallIntentUrl('http://weftale.cbnv.me/install#v=1&registry=weftale.official&id=a.b&version=1.0.0'), { code: 'INVALID_INTENT' });
     assert.throws(() => parseInstallIntentUrl('https://weftale.cbnv.me/install#v=1&registry=weftale.official&id=a.b&version=1.0.0&version=2.0.0'), { code: 'INVALID_INTENT' });
     assert.throws(() => parseInstallIntentUrl('https://weftale.cbnv.me/install#v=1&registry=weftale.official&id=a.b&version=1.0.0&redirect=https://evil.test'), { code: 'INVALID_INTENT' });
     assert.throws(() => parseInstallIntentUrl('https://user:pw@weftale.cbnv.me/install#v=1&registry=weftale.official&id=a.b&version=1.0.0'), { code: 'INVALID_INTENT' });
     assert.throws(() => parseInstallIntentUrl('weftale://install?v=1&registry=weftale.official&id=a.b&version=1.0.0&pad=' + 'x'.repeat(2050)), { code: 'INVALID_INTENT' });
+    assert.throws(() => parseInstallIntentUrl('weftale://install:8080?v=1&registry=weftale.official&id=a.b&version=1.0.0'), { code: 'INVALID_INTENT' });
+    assert.throws(() => parseInstallIntentUrl('weftale://user:pw@install?v=1&registry=weftale.official&id=a.b&version=1.0.0'), { code: 'INVALID_INTENT' });
+    assert.throws(() => parseInstallIntentUrl('weftale://install/extra?v=1&registry=weftale.official&id=a.b&version=1.0.0'), { code: 'INVALID_INTENT' });
+    assert.throws(() => parseInstallIntentUrl('weftale:///install?v=1&registry=weftale.official&id=a.b&version=1.0.0'), { code: 'INVALID_INTENT' });
+    assert.throws(() => parseInstallIntentUrl('weftale://install?v=1&registry=weftale.official&id=a.b&version=1.0.0#frag'), { code: 'INVALID_INTENT' });
+  });
+
+  it('supports legacy Chromium <130 opaque non-special weftale:// URL parsing while still rejecting invalid shapes', () => {
+    const RealURL = globalThis.URL;
+    globalThis.URL = class LegacyOpaqueURL {
+      constructor(input) {
+        const real = new RealURL(input);
+        const searchIdx = input.indexOf('?');
+        const hashIdx = input.indexOf('#');
+        let rest = input.slice('weftale:'.length);
+        if (hashIdx !== -1) rest = input.slice('weftale:'.length, hashIdx);
+        else if (searchIdx !== -1) rest = input.slice('weftale:'.length, searchIdx);
+        this.protocol = real.protocol;
+        this.username = real.username;
+        this.password = real.password;
+        this.hostname = '';
+        this.port = '';
+        this.pathname = rest;
+        if (rest.startsWith('//install:8080')) {
+          this.port = '8080';
+          this.pathname = rest.replace(':8080', '');
+        }
+        this.search = real.search;
+        this.hash = real.hash;
+      }
+    };
+    try {
+      const legacy = parseInstallIntentUrl(
+        'weftale://install?v=1&registry=weftale.official&id=atelier.amber-folio&version=1.2.0',
+      );
+      assert.equal(legacy.id, 'atelier.amber-folio');
+      assert.ok(Object.isFrozen(legacy));
+
+      const legacySlash = parseInstallIntentUrl(
+        'weftale://install/?v=1&registry=weftale.official&id=atelier.amber-folio&version=1.2.0',
+      );
+      assert.equal(legacySlash.id, 'atelier.amber-folio');
+
+      assert.throws(() => parseInstallIntentUrl('weftale://install:8080?v=1&registry=weftale.official&id=a.b&version=1.0.0'), { code: 'INVALID_INTENT' });
+      assert.throws(() => parseInstallIntentUrl('weftale:///install?v=1&registry=weftale.official&id=a.b&version=1.0.0'), { code: 'INVALID_INTENT' });
+      assert.throws(() => parseInstallIntentUrl('weftale://install/extra?v=1&registry=weftale.official&id=a.b&version=1.0.0'), { code: 'INVALID_INTENT' });
+      assert.throws(() => parseInstallIntentUrl('weftale://install?v=1&registry=weftale.official&id=a.b&version=1.0.0#frag'), { code: 'INVALID_INTENT' });
+    } finally {
+      globalThis.URL = RealURL;
+    }
   });
 
   it('enforces 128-bit single-use challenge origin/source binding and expiry', () => {

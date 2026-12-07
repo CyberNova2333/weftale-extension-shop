@@ -1,7 +1,7 @@
 # 阶段 3 商店侧就绪、多引擎 Firefox 实测与全链路干跑报告
 
-> **日期**：2026-12-06  
-> **状态**：**商店侧纯 P3 安装器原语（`src/installer/`）、Mozilla Firefox 161 多引擎实测与生产上线全流程干跑已完成**（`weftale` 主仓仍保持只读零改动；Linux WebKit 引擎实测与真实 GitHub Pages 部署仍待外部环境/人工操作）。
+> **日期**：2026-12-06（2026-12-07 同步深链兼容、四端原生端实测与干净工作树发布基线）  
+> **状态**：**商店侧纯 P3 安装器原语（`src/installer/`）、Mozilla Firefox 161 + Linux WebKitGTK MiniBrowser 2.52.6 + Edge/Chromium 158 三引擎实测、`weftale` 主仓 P3 四端真实原生端验收（Linux WebKitGTK / Android 14 System WebView / Windows 11 NTFS + WebView2 / macOS 15.8.3 WKWebView + 原生 `src-tauri` 构建与 IPC 冒烟）、干净工作树 `build:release` 与非 `debug-channel` 原生编译、以及生产上线全流程干跑均已通过**（仅余真实 GitHub Pages / Environments 仓库初始化、离线 2-of-3 根仪式及公网联调待外部人工操作）。
 
 ---
 
@@ -11,7 +11,7 @@
 
 | 模块 | 职责与安全护栏 |
 | --- | --- |
-| [`src/installer/intent.mjs`](../src/installer/intent.mjs) | `parseInstallIntentUrl` 严格解析 HTTPS `#InstallIntent`（`/install#...`）与桌面 `weftale://install?...` 深链（≤2048 B、拒绝重复键/未知参数/凭据/控制字符）；`createChallengeBroker` 签发独立 128 位随机 `requestId` + `challenge`，60 秒过期、单次消费防重放，严格验证 `origin` 与窗口句柄（不构成安装授权） |
+| [`src/installer/intent.mjs`](../src/installer/intent.mjs) | `parseInstallIntentUrl` 严格解析 HTTPS `#InstallIntent`（`/install#...`）与桌面 `weftale://install?...` 深链（≤2048 B、兼容现代 WHATWG `hostname === 'install'` 与 Chromium `< 130` 透明非特殊协议 `hostname === ''` + `pathname === '//install'` / `'//install/'`，显式拒收端口 `!parsed.port`、重复键/未知参数/凭据/fragment/控制字符与 `weftale:///install`）；`createChallengeBroker` 签发独立 128 位随机 `requestId` + `challenge`，60 秒过期、单次消费防重放，严格验证 `origin` 与窗口句柄（不构成安装授权） |
 | [`src/installer/revocation.mjs`](../src/installer/revocation.mjs) | 统一复用于前端与安装器的 5 类 `RevocationSelector` 匹配与最高执行等级推导；`evaluateRuntimeRevocations` 巡检全部活动 `InstallReceipt` 图，命中运行中 `trusted-realm` 代码时标定 `requiresCleanRestart = true` 要求干净外壳重启 |
 | [`src/installer/closure.mjs`](../src/installer/closure.mjs) | 目录二分定位 [`findCatalogPageForId`](../src/installer/closure.mjs)、头/吊销/索引/分页/详情/依赖闭包 `resolveInstallClosure`：强校验 `Manifest` 双签（含 `retiredReleaseKeys`）、环境兼容、`hostRange`、必选吊销阻断 `REVOKED`、可选冲突/吊销安全降级剔除、`≤16` 层、`≤128` 包、跨包重复单元 ID 拒止 `DEPENDENCY_CONFLICT` 及拓扑卸载/装载排序 |
 | [`src/installer/permissions.mjs`](../src/installer/permissions.mjs) | `summarizeClosurePermissions` 生成规范 sorted 摘要，`computeGrantedPermissionsDigest` 计算 `grantedPermissionsSha256`，`diffClosurePermissions` 输出 `caps` / `registers` / `writes.*` / `flagNamespaces` / `persistence` / 发布者变更与执行等级升权 Diff |
@@ -50,8 +50,28 @@
 
 ---
 
-## 4. 仍待仓外/后续阶段完成的工作
+## 4. 三引擎兼容加固与 `weftale` 宿主 P3 四端实机验收（2026-12-06 — 2026-12-07）
 
-1. **Linux WebKit 引擎跨端浏览器实测**（当前环境仅安装 Edge/Chromium 158 与 Firefox 161）；
-2. **仓外 GitHub 实仓配置与首次线上部署**：人类管理员配置远端仓、Protected Environments secrets 与域名 DNS 后首次运行 `release-pages.yml` 与 `probe-live.mjs`（本地 Git 初始化与首次 SSH 签名提交已在本阶段完成，详见 [`docs/launch-runbook.md`](launch-runbook.md)）；
-3. **Weftale 宿主 P3 闭环接线**：设计接口登记草案已写至 [`docs/p3-host-integration-spec.md`](p3-host-integration-spec.md)，下一步可按该规格将 [`src/installer/`](../src/installer/index.mjs) 接入 `weftale` 独立信任源持久化、Tauri Rust 原生 ZIP 下载器与 `KernelControl.loadManaged`。
+1. **WebKit `raw-public` 兼容、Chromium `< 130` 深链对齐与单元测试（[`src/protocol/verify.mjs`](../src/protocol/verify.mjs)、[`src/installer/intent.mjs`](../src/installer/intent.mjs)、[`test/verification.test.mjs`](../test/verification.test.mjs)、[`test/installer.test.mjs`](../test/installer.test.mjs)）**：
+   - 在真实 Linux WebKitGTK 实测中定位到 WebKit WebCrypto 的 WebIDL `KeyFormat` 枚举尚不含 `'raw-public'`，`subtle.importKey('raw-public', ...)` 会在算法查表前直接抛出 `TypeError` 而误报 `SIGNATURE_INVALID`；已将该路径修正为在遇到 `'raw-public'` `TypeError` 时以标准 `'raw'` 格式执行二次探测，且仅当二次探测明确返回 `NotSupportedError` 时才确认为引擎不支持并回退至 `verifyFallback`（无回退时诚实返回 `CRYPTO_UNAVAILABLE`），`DataError`、`OperationError`、通用 `TypeError` 与 `verify() === false` 仍一律严格拒止。
+   - 在实机 Android 14（Chromium 113 WebView）契约测试中发现 Chromium `< 130` 对非特殊协议 `weftale://install?...` 解析为 `hostname === ''` 与 `pathname === '//install'` / `'//install/'`，已同步更新 [`src/installer/intent.mjs`](../src/installer/intent.mjs) `parseInstallIntentUrl` 兼容双形态并显式拒收端口（`!parsed.port`），在 [`test/installer.test.mjs`](../test/installer.test.mjs) 增补正反向与 Chromium `< 130` 模拟用例。
+   - 全量 `npm test` 通过 **165/165** 项（13 套件，0 失败），`npm run shop -- verify --self-test` 通过。
+2. **三引擎实测闭环（Chromium/Edge 158 + Firefox 161 + Linux WebKitGTK MiniBrowser 2.52.6）**：
+   - 新增零依赖脚本 [`scripts/run-site-webkit-verify.mjs`](../scripts/run-site-webkit-verify.mjs) 驱动本机 `WebKitWebDriver` + `MiniBrowser 2.52.6`（`Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/60.5 Safari/605.1.15`）：
+     - 实测确认 `nativeMlDsaSupported: false`（`#live-trust-bar` 严格进入 `crypto-unavailable`、`errorCode: "CRYPTO_UNAVAILABLE"`）；
+     - 详情页自动锁定网页 `#InstallIntent` 与桌面 `weftale://` 安装按钮（`aria-disabled="true"` 且移除 `href`）；
+     - `/zh/publish/` 校验器对合成提单精确判定 `CRYPTO_UNAVAILABLE`（JCS/Schema/Policy 通过、签名标定不可用）；
+     - 主题与 `serious-mode` 持久化、中英保路径切换、Web Worker 中文双字与多条件过滤通过；GTK 窗口窄屏受边框最小宽度约束为 `innerWidth = 447`，全 5 类页面实测 `scrollWidth === 447`（零横向溢出）。
+   - 同轮复跑 [`scripts/run-site-firefox-verify.mjs`](../scripts/run-site-firefox-verify.mjs)（`Firefox/161.0`，`CRYPTO_UNAVAILABLE` fail-closed）、[`scripts/run-site-browser-verify.mjs`](../scripts/run-site-browser-verify.mjs)（`HeadlessChrome/158.0.0.0 Edg/158.0.0.0`，原生 `ML-DSA-65` 实时验签、动态吊销拦截、`VERIFIED`/`BLOCKED` 与移动端零溢出）及 [`scripts/run-release-dry-run.mjs`](../scripts/run-release-dry-run.mjs)（生产全量发布 + `fast-revoke` 还原 Astro 产物）全部通过。
+3. **`weftale` 宿主 P3 四端跨平台实机验收进度**：
+   - **Linux 主机与 WebKitGTK 原生端**：`pnpm test --maxWorkers=2`（Node + Web Chromium）319 文件通过 / 11 跳过（2,915 项通过 / 203 跳过 / 0 失败）、Rust `cargo test --features debug-channel --lib` 73 通过 / 0 失败、真实 Linux WebKitGTK `smoke` 57/57 通过、`contract` 1,157 通过 / 19 跳过 / 0 失败、`--mode registry` 4 阶段实机 E2E 全通过；
+   - **Android 14 模拟器 System WebView**（`API 34`、`com.google.android.webview` `113.0.5672.136`）：`tauri-smoke.js` 46/46 通过，P3 原生契约 55 通过 / 2 跳过（缺失 `SharedArrayBuffer`）/ 0 失败；
+   - **Windows 11 原生端**：NTFS 原生 Rust 单元测试 70/70 通过；交互桌面 WebView2（`Edg/158.0.4370.61`）下 `tauri-smoke.js` 46/46 通过，P3 原生契约 55 通过 / 2 跳过（缺失 `SharedArrayBuffer`）/ 0 失败；
+   - **macOS 15.8.3 (`24H241`, `x86_64`) 原生端**：已在 `macOS-Sequoia` 安装 `rustc 1.100.1` / `cargo 1.100.1`，离线运行 `src-tauri` Rust `--lib` 单元测试 73/73 通过，成功编译 `debug-channel` `Mach-O 64-bit executable x86_64` 二进制（68 MiB），在 `cybernova` Aqua 会话完成双阶段实时 Tauri IPC 冒烟（冷启动握手 `ready` 及 `weftale://install` 经 `host.registry.launch.take` → `host.registry.meta.fetch` 回环请求 `GET /v1/head.json`），且在真实 `WKWebView`（`AppleWebKit/605.1.15`）下 P3 原生契约 55 通过 / 2 跳过（缺失 `SharedArrayBuffer`）/ 0 失败；
+   - **干净工作树发布基线**：`weftale` 提交后干净工作树执行 `pnpm run build:release` 生成 `release` 产物（`buildId: 2026.12.07-d68e4736`、`manifestHash: sha256:9693b1057de322c3bce3738be4f28ab0e64061ca7901e8d041c2448ee59dbbdd`、15 根插件），非 `debug-channel` `cargo test --lib` 72/72 通过，`cargo build --release --bins` 编译 `tauri-adv-framework`（42 MiB）成功，`dist/` 与 release 二进制均通过 `scan:release` 扫描（未检出调试标记）。
+
+---
+
+## 5. 仍待仓外/后续阶段完成的工作
+
+1. **仓外 GitHub 实仓配置与首次线上部署**：人类管理员配置远端仓、Protected Environments secrets、离线 2-of-3 根仪式与域名 DNS 后首次运行 `release-pages.yml` 与 `probe-live.mjs`，并随公网环境完成线上联调（详见 [`docs/launch-runbook.md`](launch-runbook.md)）。
