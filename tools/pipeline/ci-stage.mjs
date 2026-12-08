@@ -280,6 +280,23 @@ async function archiveExtensionsCmd(opts) {
   return { ok: true, uploaded: results.length };
 }
 
+async function acceptLiveWatermarkDoc(bytes, acceptFn, opts, now) {
+  try {
+    return await acceptFn(bytes, { ...opts, now });
+  } catch (err) {
+    if (err?.code !== 'METADATA_EXPIRED') throw err;
+    const rootExpiresMs = Date.parse(opts.trustedRoot?.signed?.expiresAt);
+    if (!Number.isFinite(rootExpiresMs) || rootExpiresMs <= now) throw err;
+    const parsed = parseStrictJSON(bytes, { canonical: true });
+    const issuedMs = Date.parse(parsed?.signed?.issuedAt);
+    const expiresMs = Date.parse(parsed?.signed?.expiresAt);
+    if (!Number.isFinite(issuedMs) || !Number.isFinite(expiresMs) || issuedMs > now || expiresMs > now || expiresMs <= issuedMs) {
+      throw err;
+    }
+    return await acceptFn(bytes, { ...opts, now: expiresMs - 1 });
+  }
+}
+
 async function fetchStateCmd(opts) {
   const repoRoot = opts['repo-root'] ? resolve(opts['repo-root']) : REPO_ROOT;
   const workDir = resolve(opts['work-dir']);
@@ -357,13 +374,18 @@ async function fetchStateCmd(opts) {
       if (headRes.status === 200 && revRes.status === 200) {
         const headBytes = new Uint8Array(await headRes.arrayBuffer());
         const revBytes = new Uint8Array(await revRes.arrayBuffer());
-        const head = await acceptCatalogHead(headBytes, { trustedRoot: root, now, fallback: nodeVerifyFallback });
-        const rev = await acceptRevocationList(revBytes, {
-          trustedRoot: root,
-          minSequence: head.document.signed.minRevocationSequence,
+        const head = await acceptLiveWatermarkDoc(
+          headBytes,
+          acceptCatalogHead,
+          { trustedRoot: root, fallback: nodeVerifyFallback },
           now,
-          fallback: nodeVerifyFallback,
-        });
+        );
+        const rev = await acceptLiveWatermarkDoc(
+          revBytes,
+          acceptRevocationList,
+          { trustedRoot: root, minSequence: head.document.signed.minRevocationSequence, fallback: nodeVerifyFallback },
+          now,
+        );
         headExpiresMs = Date.parse(head.document.signed.expiresAt);
         liveWatermark = {
           catalogSequence: head.watermark.sequence,

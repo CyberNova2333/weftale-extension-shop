@@ -541,4 +541,102 @@ describe('控制面与 GitHub Pages 发布管线', () => {
       await rm(tmp, { recursive: true, force: true });
     }
   });
+
+  it('ci-stage fetch-state extracts verified watermarks when live revocations expired and rejects tampered docs', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'shop-fetch-expired-'));
+    let server = null;
+    try {
+      const repoRoot = join(tmp, 'repo');
+      const workOk = join(tmp, 'work-ok');
+      const workTampered = join(tmp, 'work-tampered');
+      await mkdir(join(repoRoot, 'trust/roots'), { recursive: true });
+      const pastNow = Math.floor((Date.now() - 8 * 3600_000) / 1000) * 1000;
+      const { rootDocument, keys } = makeRootAndKeys(pastNow);
+      await writeFile(join(repoRoot, 'trust/roots/1.json'), canonicalize(rootDocument), 'utf8');
+
+      const rel = await buildCatalogRelease({
+        rootDocument,
+        submissions: [],
+        keys,
+        now: pastNow,
+        existingFiles: new Map(),
+      });
+      const headBytes = rel.files.get('v1/head.json');
+      const revBytes = rel.files.get('v1/revocations.json');
+      const revParsed = JSON.parse(Buffer.from(revBytes).toString('utf8'));
+      revParsed.signatures[0].value =
+        (revParsed.signatures[0].value.startsWith('A') ? 'B' : 'A') +
+        revParsed.signatures[0].value.slice(1);
+      const tamperedRevBytes = Buffer.from(canonicalize(revParsed), 'utf8');
+
+      let serveTampered = false;
+      server = createServer((req, res) => {
+        if (req.url === '/v1/head.json') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(headBytes);
+        } else if (req.url === '/v1/revocations.json') {
+          res.writeHead(200, { 'Content-Type': 'application/json' });
+          res.end(serveTampered ? tamperedRevBytes : revBytes);
+        } else {
+          res.writeHead(404);
+          res.end();
+        }
+      });
+      await new Promise(resolveListen => server.listen(0, '127.0.0.1', resolveListen));
+      const { port } = server.address();
+
+      const env = { ...process.env };
+      delete env.GITHUB_REPOSITORY;
+      delete env.GH_TOKEN;
+      delete env.GITHUB_TOKEN;
+      const execFileAsync = promisify(execFile);
+
+      const { stdout: okOut } = await execFileAsync(
+        process.execPath,
+        [
+          resolve(REPO_ROOT, 'tools/pipeline/ci-stage.mjs'),
+          'fetch-state',
+          '--repo-root',
+          repoRoot,
+          '--work-dir',
+          workOk,
+          '--base-url',
+          `http://127.0.0.1:${port}`,
+        ],
+        { env },
+      );
+      const okRes = JSON.parse(okOut);
+      assert.equal(okRes.ok, true);
+      assert.equal(okRes.hasLive, true);
+      assert.deepEqual(JSON.parse(await readFile(join(workOk, 'live-watermark.json'), 'utf8')), {
+        catalogSequence: rel.nextLedger.catalogSequence,
+        revocationSequence: rel.nextLedger.revocationSequence,
+        headSha256: rel.headSha256,
+        revocationSha256: rel.revocationSha256,
+      });
+
+      serveTampered = true;
+      const { stdout: badOut } = await execFileAsync(
+        process.execPath,
+        [
+          resolve(REPO_ROOT, 'tools/pipeline/ci-stage.mjs'),
+          'fetch-state',
+          '--repo-root',
+          repoRoot,
+          '--work-dir',
+          workTampered,
+          '--base-url',
+          `http://127.0.0.1:${port}`,
+        ],
+        { env },
+      );
+      const badRes = JSON.parse(badOut);
+      assert.equal(badRes.ok, true);
+      assert.equal(badRes.hasLive, false);
+      assert.equal(JSON.parse(await readFile(join(workTampered, 'live-watermark.json'), 'utf8')), null);
+    } finally {
+      server?.close();
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
 });
