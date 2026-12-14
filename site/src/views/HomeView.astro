@@ -1,7 +1,8 @@
 ---
 import PackageCard from '../components/PackageCard.astro';
 import CopyField from '../components/CopyField.astro';
-import { MESSAGES, type Locale } from '../lib/i18n';
+import { CATEGORY_LIST, getCategoryDescription, getCategoryLabel, MESSAGES, type Locale } from '../lib/i18n';
+import { CATEGORY_ICON_PATHS, ENV_ICON_PATHS, KIND_ICON_PATHS } from '../lib/pkg-icon';
 import type { VerifiedShopSnapshot } from '../lib/snapshot';
 
 interface Props {
@@ -15,73 +16,105 @@ const head = snapshot.signedHead.signed;
 const rev = snapshot.signedRevocationList.signed;
 const kinds = ['datapack', 'resourcepack', 'plugin', 'mod', 'bundle'] as const;
 const envs = ['browser', 'desktop'] as const;
+
+const listedCards = snapshot.cards.filter(c => c.listed);
+const showcaseCards =
+  snapshot.index.featured.length > 0
+    ? snapshot.index.featured
+    : listedCards.slice(0, 6);
 ---
-<section class="hero-grid">
-  <div class="hero-main">
+<section class="store-hero">
+  <div class="store-hero-inner">
     <h1>{t.home.heroTitle}</h1>
-    <p class="hero-lead">{t.home.heroLead}</p>
+    <p class="store-hero-lead">{t.home.heroLead}</p>
 
-    <form class="hero-search" action={`/${locale}/browse/`} method="get">
-      <input
-        class="text-input hero-search-input"
-        type="search"
-        name="q"
-        placeholder={t.home.searchPlaceholder}
-        aria-label={t.browse.searchLabel}
-      />
-      <button class="btn btn-primary" type="submit">{t.home.searchButton}</button>
-      <a class="btn" href={`/${locale}/browse/`}>{t.home.browseAll}</a>
+    <form class="store-hero-search" action={`/${locale}/browse/`} method="get">
+      <div class="search-box">
+        <svg class="inline-icon-lg search-box-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.5-3.5" />
+        </svg>
+        <input
+          class="search-box-input"
+          type="search"
+          name="q"
+          placeholder={t.home.searchPlaceholder}
+          aria-label={t.browse.searchLabel}
+        />
+        <button class="btn btn-primary" type="submit">{t.home.searchButton}</button>
+      </div>
     </form>
+
+    <div class="store-hero-kinds" aria-label={t.home.tiersHeading}>
+      <a class="hero-kind-pill" href={`/${locale}/browse/`}>
+        <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          {KIND_ICON_PATHS.all.map(d => <path d={d} />)}
+        </svg>
+        <span>{t.home.allExtensionsTab}</span>
+      </a>
+      {kinds.map(kind => (
+        <a class="hero-kind-pill" href={`/${locale}/browse/?kind=${kind}`}>
+          <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            {(KIND_ICON_PATHS[kind] ?? []).map(d => <path d={d} />)}
+          </svg>
+          <span>{t.kinds[kind].label}</span>
+        </a>
+      ))}
+    </div>
   </div>
-
-  <aside class="audit-plate" aria-labelledby="home-verify-plate-title">
-    <div class="audit-plate-header">
-      <h2 id="home-verify-plate-title">{t.home.verifyPlateTitle}</h2>
-      <span id="live-plate-badge" class="badge badge-accent">SSG</span>
-    </div>
-
-    <div class="plate-grid">
-      <div class="plate-row">
-        <span class="plate-label">{t.home.verifyPlateRoot}</span>
-        <strong id="live-plate-root" class="mono">v{head.rootVersion}</strong>
-      </div>
-      <div class="plate-row">
-        <span class="plate-label">{t.home.verifyPlateCatalog}</span>
-        <strong id="live-plate-cat" class="mono">#{head.sequence}</strong>
-      </div>
-      <div class="plate-row">
-        <span class="plate-label">{t.home.verifyPlateRevocation}</span>
-        <strong id="live-plate-rev" class="mono">#{rev.sequence}</strong>
-      </div>
-      <div class="plate-row">
-        <span class="plate-label">{t.home.verifyPlateExpires}</span>
-        <span id="live-plate-exp" class="mono">{head.expiresAt}</span>
-      </div>
-      <div class="plate-row">
-        <span class="plate-label">{t.home.verifyPlateListedCount}</span>
-        <strong id="live-plate-count" class="mono">{snapshot.index.listedCount}</strong>
-      </div>
-      <div class="plate-row">
-        <span class="plate-label">Head SHA-256</span>
-        <CopyField value={snapshot.headSha256} locale={locale} />
-      </div>
-    </div>
-
-    <div class="env-rail">
-      <a class="pkg-card-link" href={`/${locale}/trust/`}>{t.home.verifyPlateLink}</a>
-    </div>
-  </aside>
 </section>
 
-<section class="section-block" aria-labelledby="tiers-heading">
+<section class="section-block" aria-labelledby="featured-heading">
   <div class="section-head">
-    <h2 id="tiers-heading">{t.home.tiersHeading}</h2>
+    <div>
+      <h2 id="featured-heading">{t.home.featuredHeading}</h2>
+      <p class="section-note">{t.home.featuredNote}</p>
+    </div>
+    <a class="section-more-link" href={`/${locale}/browse/`}>
+      <span>{t.home.shelfViewAll}</span>
+      <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <path d="m9 18 6-6-6-6" />
+      </svg>
+    </a>
   </div>
-  <div class="tier-rail">
-    {kinds.map(kind => (
-      <a class="tier-tile" href={`/${locale}/browse/?kind=${kind}`}>
-        <strong>{t.kinds[kind].label} ({t.kinds[kind].short})</strong>
-        <span>{t.kinds[kind].description}</span>
+
+  {showcaseCards.length === 0 ? (
+    <div class="empty-shelf-card">
+      <div class="empty-shelf-copy">
+        <h3>{t.home.shelfEmptyTitle}</h3>
+        <p>{t.home.shelfEmptyDesc}</p>
+      </div>
+      <div class="empty-shelf-actions">
+        <a class="btn btn-primary btn-pill" href={`/${locale}/publish/`}>{t.home.shelfEmptyPublishCta}</a>
+        <a class="btn btn-pill" href={`/${locale}/browse/`}>{t.home.shelfEmptyBrowseCta}</a>
+      </div>
+    </div>
+  ) : (
+    <div class="pkg-grid">
+      {showcaseCards.map(card => (
+        <PackageCard card={card} locale={locale} />
+      ))}
+    </div>
+  )}
+</section>
+
+<section class="section-block" aria-labelledby="categories-heading">
+  <div class="section-head">
+    <h2 id="categories-heading">{t.home.categoriesHeading}</h2>
+  </div>
+
+  <div class="category-grid">
+    {CATEGORY_LIST.map(cat => (
+      <a class="category-tile" href={`/${locale}/browse/?category=${cat.id}`}>
+        <span class="category-tile-icon" aria-hidden="true">
+          <svg class="inline-icon-lg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+            {(CATEGORY_ICON_PATHS[cat.id] ?? CATEGORY_ICON_PATHS.bundle).map(d => <path d={d} />)}
+          </svg>
+        </span>
+        <div class="category-tile-text">
+          <strong>{getCategoryLabel(cat.id, locale)}</strong>
+          <span>{getCategoryDescription(cat.id, locale)}</span>
+        </div>
       </a>
     ))}
   </div>
@@ -89,24 +122,50 @@ const envs = ['browser', 'desktop'] as const;
   <div class="env-rail" aria-label={t.home.envHeading}>
     {envs.map(env => (
       <a class="pill-link" href={`/${locale}/browse/?env=${env}`}>
-        {t.environments[env]}
+        <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          {(ENV_ICON_PATHS[env] ?? []).map(d => <path d={d} />)}
+        </svg>
+        <span>{t.environments[env]}</span>
       </a>
     ))}
   </div>
 </section>
 
-<section class="section-block" aria-labelledby="featured-heading">
-  <div class="section-head">
-    <h2 id="featured-heading">{t.home.featuredHeading}</h2>
-    <p class="section-note">{t.home.featuredNote}</p>
-  </div>
-  {snapshot.index.featured.length === 0 ? (
-    <div class="surface-card">{t.home.noFeatured}</div>
-  ) : (
-    <div class="pkg-grid">
-      {snapshot.index.featured.map(card => (
-        <PackageCard card={card} locale={locale} />
-      ))}
+<aside class="audit-plate home-trust-footer" aria-labelledby="home-verify-plate-title">
+  <div class="home-trust-summary-row">
+    <div class="home-trust-metrics">
+      <strong id="home-verify-plate-title">{t.home.verifyPlateTitle}</strong>
+      <span id="live-plate-badge" class="badge badge-accent">SSG</span>
+      <span class="home-trust-metric">
+        <span class="plate-label">{t.home.verifyPlateRoot}</span>
+        <strong id="live-plate-root" class="mono">v{head.rootVersion}</strong>
+      </span>
+      <span class="home-trust-metric">
+        <span class="plate-label">{t.home.verifyPlateCatalog}</span>
+        <strong id="live-plate-cat" class="mono">#{head.sequence}</strong>
+      </span>
+      <span class="home-trust-metric">
+        <span class="plate-label">{t.home.verifyPlateRevocation}</span>
+        <strong id="live-plate-rev" class="mono">#{rev.sequence}</strong>
+      </span>
+      <span class="home-trust-metric">
+        <span class="plate-label">{t.home.verifyPlateListedCount}</span>
+        <strong id="live-plate-count" class="mono">{snapshot.index.listedCount}</strong>
+      </span>
+      <span class="home-trust-metric">
+        <span class="plate-label">{t.home.verifyPlateExpires}</span>
+        <span id="live-plate-exp" class="mono">{head.expiresAt}</span>
+      </span>
     </div>
-  )}
-</section>
+
+    <a class="btn btn-pill" href={`/${locale}/trust/`}>{t.home.verifyPlateLink}</a>
+  </div>
+
+  <details class="home-trust-digest-details">
+    <summary>{t.home.trustFooterToggle}</summary>
+    <div class="home-trust-digest-body">
+      <span class="plate-label">Head SHA-256</span>
+      <CopyField value={snapshot.headSha256} locale={locale} />
+    </div>
+  </details>
+</aside>

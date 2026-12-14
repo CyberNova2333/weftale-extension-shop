@@ -119,14 +119,24 @@ function initPkgHandoff(): void {
     return verRec.buildRevocations ?? [];
   }
 
-  function syncTimelineRows(): void {
+  function syncTimelineRows(selectedVersion: string): void {
     for (const verRec of data.versions) {
       const revs = activeRevocationsFor(verRec);
       const isRevoked = revs.length > 0;
+      const isSelected = verRec.version === selectedVersion;
+      const row = document.querySelector<HTMLElement>(`[data-version-row="${CSS.escape(verRec.version)}"]`);
       const badge = document.querySelector<HTMLElement>(`[data-version-badge="${CSS.escape(verRec.version)}"]`);
       const noteEl = document.querySelector<HTMLElement>(`[data-version-rev-note="${CSS.escape(verRec.version)}"]`);
+      const selectBtn = document.querySelector<HTMLButtonElement>(`[data-select-version="${CSS.escape(verRec.version)}"]`);
       const opt = versionSelect?.querySelector<HTMLOptionElement>(`option[value="${CSS.escape(verRec.version)}"]`);
 
+      if (row) {
+        row.classList.toggle('is-selected', isSelected);
+      }
+      if (selectBtn) {
+        selectBtn.textContent = isSelected ? t.detail.selectedVersionBtn : t.detail.selectVersionBtn;
+        selectBtn.disabled = isSelected;
+      }
       if (badge) {
         badge.className = isRevoked
           ? 'badge badge-danger'
@@ -168,9 +178,9 @@ function initPkgHandoff(): void {
   }
 
   function refreshView(): void {
-    syncTimelineRows();
-
     const selectedVer = versionSelect!.value;
+    syncTimelineRows(selectedVer);
+
     const verRec = data.versions.find(v => v.version === selectedVer) ?? data.versions[0];
     if (!verRec) return;
 
@@ -268,6 +278,35 @@ function initPkgHandoff(): void {
   }
 
   versionSelect.addEventListener('change', refreshView);
+
+  for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-select-version]')) {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.selectVersion;
+      if (!target) return;
+      versionSelect.value = target;
+      refreshView();
+    });
+  }
+
+  const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-detail-tab]'));
+  const panels = Array.from(document.querySelectorAll<HTMLElement>('[data-detail-panel]'));
+  function activateTab(targetId: string): void {
+    for (const tab of tabs) {
+      const active = tab.dataset.detailTab === targetId;
+      tab.setAttribute('aria-selected', String(active));
+    }
+    for (const panel of panels) {
+      panel.hidden = panel.dataset.detailPanel !== targetId;
+    }
+  }
+  if (tabs.length > 0 && panels.length > 0) {
+    activateTab('overview');
+    for (const tab of tabs) {
+      tab.addEventListener('click', () => {
+        if (tab.dataset.detailTab) activateTab(tab.dataset.detailTab);
+      });
+    }
+  }
 
   hostSaveBtn?.addEventListener('click', () => {
     try {

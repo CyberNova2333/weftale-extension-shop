@@ -1,4 +1,9 @@
 import { MESSAGES, type Locale } from '../lib/i18n';
+import {
+  ENV_ICON_PATHS,
+  createPackageIconElement,
+  createSmallIconSvg,
+} from '../lib/pkg-icon';
 import { filterAndRankCards } from '../lib/search-core.mjs';
 
 interface BrowseBootData {
@@ -6,6 +11,9 @@ interface BrowseBootData {
   initialCards: any[];
   categoryLabels: Record<string, string>;
 }
+
+type SortMode = 'relevance' | 'name' | 'id';
+type ViewMode = 'list' | 'grid';
 
 function getCheckedValues(name: string): string[] {
   return Array.from(document.querySelectorAll<HTMLInputElement>(`input[name="${name}"]:checked`)).map(
@@ -21,47 +29,72 @@ function getSelectedTags(): string[] {
     .filter(Boolean);
 }
 
+function sortCards(cards: any[], mode: SortMode, locale: Locale): any[] {
+  if (mode === 'relevance') return cards;
+  const copy = [...cards];
+  if (mode === 'id') {
+    copy.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+    return copy;
+  }
+  const collator = new Intl.Collator(locale === 'zh' ? 'zh-CN' : 'en', { sensitivity: 'base' });
+  copy.sort((a, b) => {
+    const cmp = collator.compare(String(a.name ?? ''), String(b.name ?? ''));
+    if (cmp !== 0) return cmp;
+    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+  });
+  return copy;
+}
+
 function renderCardElement(card: any, locale: Locale, categoryLabels: Record<string, string>): HTMLElement {
   const t = MESSAGES[locale];
+  const detailHref = `/${locale}/pkg/${encodeURIComponent(card.id)}/`;
+  const namespace = String(card.id).includes('.') ? String(card.id).split('.')[0] : String(card.id);
+
   const article = document.createElement('article');
   article.className = 'pkg-card';
   article.dataset.pkgId = card.id;
 
-  const top = document.createElement('div');
-  top.className = 'pkg-card-top';
+  const iconLink = document.createElement('a');
+  iconLink.className = 'pkg-card-icon-link';
+  iconLink.href = detailHref;
+  iconLink.setAttribute('aria-label', card.name);
+  iconLink.appendChild(createPackageIconElement(card.id, card.kind, card.category));
+  article.appendChild(iconLink);
 
-  const titleWrap = document.createElement('div');
+  const main = document.createElement('div');
+  main.className = 'pkg-card-main';
+
+  const headline = document.createElement('div');
+  headline.className = 'pkg-card-headline';
+
   const h3 = document.createElement('h3');
   h3.className = 'pkg-card-title';
   const titleLink = document.createElement('a');
-  const detailHref = `/${locale}/pkg/${encodeURIComponent(card.id)}/`;
   titleLink.href = detailHref;
   titleLink.textContent = card.name;
   h3.appendChild(titleLink);
 
-  const idDiv = document.createElement('div');
-  idDiv.className = 'pkg-card-id';
-  idDiv.textContent = card.id;
+  const authorSpan = document.createElement('span');
+  authorSpan.className = 'pkg-card-author';
+  authorSpan.textContent = `@${namespace}`;
 
-  titleWrap.appendChild(h3);
-  titleWrap.appendChild(idDiv);
+  headline.append(h3, authorSpan);
+
+  const summary = document.createElement('p');
+  summary.className = 'pkg-card-summary';
+  summary.textContent = card.summary;
+
+  main.append(headline, summary);
+  article.appendChild(main);
+
+  const badges = document.createElement('div');
+  badges.className = 'pkg-card-badges';
 
   const kindBadge = document.createElement('span');
   kindBadge.className = 'badge badge-accent';
   const kindInfo = (t.kinds as Record<string, { label: string }>)[card.kind];
   kindBadge.textContent = kindInfo ? kindInfo.label : card.kind;
-
-  top.appendChild(titleWrap);
-  top.appendChild(kindBadge);
-  article.appendChild(top);
-
-  const summary = document.createElement('p');
-  summary.className = 'pkg-card-summary';
-  summary.textContent = card.summary;
-  article.appendChild(summary);
-
-  const badges = document.createElement('div');
-  badges.className = 'pkg-card-badges';
+  badges.appendChild(kindBadge);
 
   const catBadge = document.createElement('span');
   catBadge.className = 'badge';
@@ -71,7 +104,11 @@ function renderCardElement(card: any, locale: Locale, categoryLabels: Record<str
   for (const env of card.environments ?? []) {
     const envBadge = document.createElement('span');
     envBadge.className = 'badge';
-    envBadge.textContent = (t.environments as Record<string, string>)[env] ?? env;
+    const envPaths = ENV_ICON_PATHS[env];
+    if (envPaths) envBadge.appendChild(createSmallIconSvg(envPaths));
+    const envText = document.createElement('span');
+    envText.textContent = (t.environments as Record<string, string>)[env] ?? env;
+    envBadge.appendChild(envText);
     badges.appendChild(envBadge);
   }
 
@@ -90,22 +127,31 @@ function renderCardElement(card: any, locale: Locale, categoryLabels: Record<str
   }
   article.appendChild(badges);
 
-  const footer = document.createElement('div');
-  footer.className = 'pkg-card-footer';
+  const side = document.createElement('div');
+  side.className = 'pkg-card-side';
+
+  const metaRight = document.createElement('div');
+  metaRight.className = 'pkg-card-meta-right';
 
   const verSpan = document.createElement('span');
-  verSpan.textContent = card.latestStable
-    ? `${t.browse.latestStable} v${card.latestStable}`
-    : t.browse.noStableVersion;
+  verSpan.className = 'pkg-card-version';
+  verSpan.textContent = card.latestStable ? `v${card.latestStable}` : t.browse.noStableVersion;
+
+  const idSpan = document.createElement('span');
+  idSpan.className = 'pkg-card-id';
+  idSpan.textContent = card.id;
+
+  metaRight.append(verSpan, idSpan);
 
   const link = document.createElement('a');
   link.className = 'pkg-card-link';
   link.href = detailHref;
-  link.textContent = t.browse.viewAudit;
+  const linkSpan = document.createElement('span');
+  linkSpan.textContent = t.browse.viewAudit;
+  link.appendChild(linkSpan);
 
-  footer.appendChild(verSpan);
-  footer.appendChild(link);
-  article.appendChild(footer);
+  side.append(metaRight, link);
+  article.appendChild(side);
 
   return article;
 }
@@ -121,18 +167,37 @@ function initBrowseIsland(): void {
   const t = MESSAGES[locale];
 
   const queryInput = document.getElementById('browse-query') as HTMLInputElement | null;
+  const sortSelect = document.getElementById('browse-sort') as HTMLSelectElement | null;
+  const viewListBtn = document.getElementById('browse-view-list') as HTMLButtonElement | null;
+  const viewGridBtn = document.getElementById('browse-view-grid') as HTMLButtonElement | null;
   const includeUnlistedInput = document.getElementById('browse-include-unlisted') as HTMLInputElement | null;
   const resetBtn = document.getElementById('browse-reset-btn') as HTMLButtonElement | null;
+  const emptyResetBtn = document.getElementById('browse-empty-reset') as HTMLButtonElement | null;
+  const activeFiltersEl = document.getElementById('browse-active-filters');
   const resultsEl = document.getElementById('browse-results');
   const emptyEl = document.getElementById('browse-empty');
   const statusEl = document.getElementById('shard-status-text');
   const progressEl = document.getElementById('shard-progress') as HTMLProgressElement | null;
+  const kindTabs = Array.from(document.querySelectorAll<HTMLButtonElement>('[data-kind-tab]'));
   if (!queryInput || !resultsEl || !emptyEl || !statusEl || !progressEl) return;
+
+  let viewMode: ViewMode = 'list';
+  let lastRawCards: any[] = boot.initialCards;
+  let lastMeta = { scanned: 1, total: 1, complete: true };
 
   // Apply URL query parameters on initial load
   const params = new URLSearchParams(window.location.search);
   const qParam = params.get('q');
   if (qParam) queryInput.value = qParam;
+
+  const sortParam = params.get('sort');
+  if (sortSelect && (sortParam === 'relevance' || sortParam === 'name' || sortParam === 'id')) {
+    sortSelect.value = sortParam;
+  }
+
+  if (params.get('view') === 'grid') {
+    viewMode = 'grid';
+  }
 
   const selectByParam = (name: string, paramKey: string) => {
     const vals = new Set(params.getAll(paramKey).flatMap(v => v.split(',')).filter(Boolean));
@@ -164,6 +229,12 @@ function initBrowseIsland(): void {
     worker = null;
   }
 
+  function currentSort(): SortMode {
+    const val = sortSelect?.value;
+    if (val === 'name' || val === 'id') return val;
+    return 'relevance';
+  }
+
   function currentOptions() {
     return {
       query: queryInput!.value,
@@ -177,6 +248,110 @@ function initBrowseIsland(): void {
     };
   }
 
+  function syncKindTabs(): void {
+    const selectedKinds = getCheckedValues('kind');
+    const activeTarget = selectedKinds.length === 0 ? 'all' : selectedKinds.length === 1 ? selectedKinds[0] : '';
+    for (const tab of kindTabs) {
+      const pressed = Boolean(activeTarget && tab.dataset.kindTab === activeTarget);
+      tab.setAttribute('aria-pressed', String(pressed));
+    }
+  }
+
+  function syncViewMode(): void {
+    resultsEl!.className = viewMode === 'grid' ? 'pkg-grid' : 'pkg-list';
+    viewListBtn?.setAttribute('aria-pressed', String(viewMode === 'list'));
+    viewGridBtn?.setAttribute('aria-pressed', String(viewMode === 'grid'));
+  }
+
+  function syncActiveFilterChips(): void {
+    if (!activeFiltersEl) return;
+    const opts = currentOptions();
+    const chips: { label: string; remove: () => void }[] = [];
+
+    if (opts.query.trim()) {
+      chips.push({
+        label: `"${opts.query.trim()}" ×`,
+        remove: () => {
+          queryInput!.value = '';
+        },
+      });
+    }
+    for (const k of opts.filters.kinds) {
+      const label = (t.kinds as Record<string, { label: string }>)[k]?.label ?? k;
+      chips.push({
+        label: `${label} ×`,
+        remove: () => {
+          const box = document.querySelector<HTMLInputElement>(`input[name="kind"][value="${CSS.escape(k)}"]`);
+          if (box) box.checked = false;
+        },
+      });
+    }
+    for (const c of opts.filters.categories) {
+      chips.push({
+        label: `${boot.categoryLabels[c] ?? c} ×`,
+        remove: () => {
+          const box = document.querySelector<HTMLInputElement>(`input[name="category"][value="${CSS.escape(c)}"]`);
+          if (box) box.checked = false;
+        },
+      });
+    }
+    for (const e of opts.filters.environments) {
+      const label = (t.environments as Record<string, string>)[e] ?? e;
+      chips.push({
+        label: `${label} ×`,
+        remove: () => {
+          const box = document.querySelector<HTMLInputElement>(`input[name="env"][value="${CSS.escape(e)}"]`);
+          if (box) box.checked = false;
+        },
+      });
+    }
+    for (const tg of opts.filters.tags) {
+      chips.push({
+        label: `#${tg} ×`,
+        remove: () => {
+          const btn = document.querySelector<HTMLButtonElement>(`#browse-tag-cloud [data-filter-tag="${CSS.escape(tg)}"]`);
+          btn?.setAttribute('aria-pressed', 'false');
+        },
+      });
+    }
+    if (opts.filters.includeUnlisted) {
+      chips.push({
+        label: `${t.browse.unlistedBadge} ×`,
+        remove: () => {
+          if (includeUnlistedInput) includeUnlistedInput.checked = false;
+        },
+      });
+    }
+
+    if (chips.length === 0) {
+      activeFiltersEl.hidden = true;
+      activeFiltersEl.replaceChildren();
+      return;
+    }
+
+    activeFiltersEl.hidden = false;
+    const nodes = chips.map(ch => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'active-filter-chip';
+      btn.textContent = ch.label;
+      btn.addEventListener('click', () => {
+        ch.remove();
+        triggerSearch();
+      });
+      return btn;
+    });
+
+    const clearBtn = document.createElement('button');
+    clearBtn.type = 'button';
+    clearBtn.className = 'active-filter-chip';
+    clearBtn.textContent = t.browse.clearAllBtn;
+    clearBtn.addEventListener('click', resetAllFilters);
+    nodes.push(clearBtn);
+
+    activeFiltersEl.replaceChildren(...nodes);
+  }
+
   function syncUrlQuery(): void {
     const opts = currentOptions();
     const nextParams = new URLSearchParams();
@@ -186,24 +361,33 @@ function initBrowseIsland(): void {
     for (const e of opts.filters.environments) nextParams.append('env', e);
     for (const tg of opts.filters.tags) nextParams.append('tag', tg);
     if (opts.filters.includeUnlisted) nextParams.set('unlisted', '1');
+    if (currentSort() !== 'relevance') nextParams.set('sort', currentSort());
+    if (viewMode === 'grid') nextParams.set('view', 'grid');
     const qs = nextParams.toString();
     const nextUrl = qs ? `${window.location.pathname}?${qs}` : window.location.pathname;
     window.history.replaceState(null, '', nextUrl);
   }
 
   function paintCards(cards: any[], scanned: number, total: number, complete: boolean): void {
+    lastRawCards = cards;
+    lastMeta = { scanned, total, complete };
+    const sorted = sortCards(cards, currentSort(), locale);
     resultsEl!.replaceChildren(
-      ...cards.map(card => renderCardElement(card, locale, boot.categoryLabels)),
+      ...sorted.map(card => renderCardElement(card, locale, boot.categoryLabels)),
     );
     progressEl!.max = Math.max(total, 1);
     progressEl!.value = scanned;
+    progressEl!.hidden = complete;
     statusEl!.textContent = complete
-      ? t.browse.shardProgressDone(total, cards.length)
-      : t.browse.shardProgressLoading(scanned, total, cards.length);
-    emptyEl!.hidden = !(complete && cards.length === 0);
+      ? t.browse.shardProgressDone(total, sorted.length)
+      : t.browse.shardProgressLoading(scanned, total, sorted.length);
+    emptyEl!.hidden = !(complete && sorted.length === 0);
   }
 
   function triggerSearch(): void {
+    syncKindTabs();
+    syncViewMode();
+    syncActiveFilterChips();
     syncUrlQuery();
     const opts = currentOptions();
     if (worker) {
@@ -223,6 +407,21 @@ function initBrowseIsland(): void {
     paintCards(fallback, 1, 1, true);
   }
 
+  function resetAllFilters(): void {
+    queryInput!.value = '';
+    if (includeUnlistedInput) includeUnlistedInput.checked = false;
+    if (sortSelect) sortSelect.value = 'relevance';
+    for (const box of document.querySelectorAll<HTMLInputElement>(
+      'input[name="category"], input[name="kind"], input[name="env"]',
+    )) {
+      box.checked = false;
+    }
+    for (const chip of document.querySelectorAll<HTMLButtonElement>('#browse-tag-cloud [data-filter-tag]')) {
+      chip.setAttribute('aria-pressed', 'false');
+    }
+    triggerSearch();
+  }
+
   if (worker) {
     worker.addEventListener('message', (event: MessageEvent<any>) => {
       const msg = event.data;
@@ -236,6 +435,34 @@ function initBrowseIsland(): void {
       }
     });
   }
+
+  for (const tab of kindTabs) {
+    tab.addEventListener('click', () => {
+      const target = tab.dataset.kindTab;
+      const boxes = Array.from(document.querySelectorAll<HTMLInputElement>('input[name="kind"]'));
+      for (const box of boxes) {
+        box.checked = Boolean(target && target !== 'all' && box.value === target);
+      }
+      triggerSearch();
+    });
+  }
+
+  sortSelect?.addEventListener('change', () => {
+    syncUrlQuery();
+    paintCards(lastRawCards, lastMeta.scanned, lastMeta.total, lastMeta.complete);
+  });
+
+  viewListBtn?.addEventListener('click', () => {
+    viewMode = 'list';
+    syncViewMode();
+    syncUrlQuery();
+  });
+
+  viewGridBtn?.addEventListener('click', () => {
+    viewMode = 'grid';
+    syncViewMode();
+    syncUrlQuery();
+  });
 
   queryInput.addEventListener('input', triggerSearch);
   includeUnlistedInput?.addEventListener('change', triggerSearch);
@@ -254,19 +481,8 @@ function initBrowseIsland(): void {
     });
   }
 
-  resetBtn?.addEventListener('click', () => {
-    queryInput.value = '';
-    if (includeUnlistedInput) includeUnlistedInput.checked = false;
-    for (const box of document.querySelectorAll<HTMLInputElement>(
-      'input[name="category"], input[name="kind"], input[name="env"]',
-    )) {
-      box.checked = false;
-    }
-    for (const chip of document.querySelectorAll<HTMLButtonElement>('#browse-tag-cloud [data-filter-tag]')) {
-      chip.setAttribute('aria-pressed', 'false');
-    }
-    triggerSearch();
-  });
+  resetBtn?.addEventListener('click', resetAllFilters);
+  emptyResetBtn?.addEventListener('click', resetAllFilters);
 
   window.addEventListener('weftale:live-verified', (event: Event) => {
     const detail = (event as CustomEvent).detail;

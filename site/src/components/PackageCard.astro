@@ -1,6 +1,11 @@
 ---
 import type { CatalogCard } from '../../../spec/registry-v1.d.ts';
 import { getCategoryLabel, MESSAGES, type Locale } from '../lib/i18n';
+import {
+  ENV_ICON_PATHS,
+  getPackageIconSpec,
+  getPackageMotifShapes,
+} from '../lib/pkg-icon';
 
 interface Props {
   card: CatalogCard;
@@ -12,24 +17,45 @@ const t = MESSAGES[locale];
 const kindInfo = t.kinds[card.kind];
 const catLabel = getCategoryLabel(card.category, locale);
 const detailHref = `/${locale}/pkg/${encodeURIComponent(card.id)}/`;
+const iconSpec = getPackageIconSpec(card.id, card.kind, card.category);
+const motifShapes = getPackageMotifShapes(iconSpec.motif);
+const namespace = card.id.includes('.') ? card.id.split('.')[0] : card.id;
 ---
 <article class="pkg-card" data-pkg-id={card.id}>
-  <div class="pkg-card-top">
-    <div>
+  <a class="pkg-card-icon-link" href={detailHref} aria-label={card.name}>
+    <div class={`pkg-icon pkg-icon--${iconSpec.palette}`} aria-hidden="true">
+      <svg class="pkg-icon-svg" viewBox="0 0 64 64" fill="none">
+        {motifShapes.map(shape => {
+          if (shape.tag === 'rect') return <rect {...shape.attrs} />;
+          if (shape.tag === 'circle') return <circle {...shape.attrs} />;
+          if (shape.tag === 'polygon') return <polygon {...shape.attrs} />;
+          return <path {...shape.attrs} />;
+        })}
+      </svg>
+      <span class="pkg-icon-mono">{iconSpec.monogram}</span>
+    </div>
+  </a>
+
+  <div class="pkg-card-main">
+    <div class="pkg-card-headline">
       <h3 class="pkg-card-title">
         <a href={detailHref}>{card.name}</a>
       </h3>
-      <div class="pkg-card-id">{card.id}</div>
+      <span class="pkg-card-author">@{namespace}</span>
     </div>
-    <span class="badge badge-accent">{kindInfo.label}</span>
+    <p class="pkg-card-summary">{card.summary}</p>
   </div>
 
-  <p class="pkg-card-summary">{card.summary}</p>
-
   <div class="pkg-card-badges">
+    <span class="badge badge-accent">{kindInfo.label}</span>
     <span class="badge">{catLabel}</span>
     {card.environments.map(env => (
-      <span class="badge">{t.environments[env]}</span>
+      <span class="badge">
+        <svg class="inline-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          {(ENV_ICON_PATHS[env] ?? []).map(d => <path d={d} />)}
+        </svg>
+        <span>{t.environments[env]}</span>
+      </span>
     ))}
     {!card.listed && (
       <span class="badge badge-danger">{t.browse.unlistedBadge}</span>
@@ -39,12 +65,15 @@ const detailHref = `/${locale}/pkg/${encodeURIComponent(card.id)}/`;
     ))}
   </div>
 
-  <div class="pkg-card-footer">
-    <span>
-      {card.latestStable
-        ? `${t.browse.latestStable} v${card.latestStable}`
-        : t.browse.noStableVersion}
-    </span>
-    <a class="pkg-card-link" href={detailHref}>{t.browse.viewAudit}</a>
+  <div class="pkg-card-side">
+    <div class="pkg-card-meta-right">
+      <span class="pkg-card-version">
+        {card.latestStable ? `v${card.latestStable}` : t.browse.noStableVersion}
+      </span>
+      <span class="pkg-card-id">{card.id}</span>
+    </div>
+    <a class="pkg-card-link" href={detailHref}>
+      <span>{t.browse.viewAudit}</span>
+    </a>
   </div>
 </article>

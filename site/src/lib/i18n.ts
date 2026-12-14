@@ -48,6 +48,7 @@ export interface ShopMessages {
     browse: string;
     trust: string;
     publish: string;
+    backToWeftale: string;
     menuOpen: string;
     langSwitchLabel: string;
     targetLangText: string;
@@ -94,6 +95,13 @@ export interface ShopMessages {
     searchPlaceholder: string;
     searchButton: string;
     browseAll: string;
+    allExtensionsTab: string;
+    shelfTitle: string;
+    shelfViewAll: string;
+    shelfEmptyTitle: string;
+    shelfEmptyDesc: string;
+    shelfEmptyBrowseCta: string;
+    shelfEmptyPublishCta: string;
     verifyPlateTitle: string;
     verifyPlateRoot: string;
     verifyPlateCatalog: string;
@@ -101,7 +109,9 @@ export interface ShopMessages {
     verifyPlateExpires: string;
     verifyPlateListedCount: string;
     verifyPlateLink: string;
+    trustFooterToggle: string;
     tiersHeading: string;
+    categoriesHeading: string;
     envHeading: string;
     featuredHeading: string;
     featuredNote: string;
@@ -112,15 +122,25 @@ export interface ShopMessages {
     pageDesc: string;
     heading: string;
     lead: string;
+    allTab: string;
     searchLabel: string;
     searchPlaceholder: string;
+    sortLabel: string;
+    sortRelevance: string;
+    sortNameAsc: string;
+    sortIdAsc: string;
+    viewListLabel: string;
+    viewGridLabel: string;
     filtersHeading: string;
     categoryGroup: string;
     kindGroup: string;
     envGroup: string;
     tagGroup: string;
+    otherOptionsGroup: string;
     includeUnlistedLabel: string;
     resetFilters: string;
+    clearAllBtn: string;
+    activeFiltersLabel: string;
     shardProgressLoading: (scanned: number, total: number, matched: number) => string;
     shardProgressDone: (total: number, matched: number) => string;
     shardFallbackSsg: (count: number) => string;
@@ -202,6 +222,16 @@ export interface ShopMessages {
     hostRangeLabel: string;
     licenseLabel: string;
     categoryLabel: string;
+    tabOverview: string;
+    tabVersions: string;
+    tabAudit: string;
+    compatibilityCardTitle: string;
+    packageIdLabel: string;
+    environmentsLabel: string;
+    selectVersionBtn: string;
+    selectedVersionBtn: string;
+    customHostSummary: string;
+    byPublisher: (name: string) => string;
   };
   trust: {
     pageTitle: string;
@@ -274,13 +304,14 @@ export interface ShopMessages {
 export const MESSAGES: Record<Locale, ShopMessages> = {
   zh: {
     brandName: 'Weftale 扩展商店',
-    brandTagline: '官方静态商店 · 后量子签名校验',
+    brandTagline: '官方扩展市场 · ML-DSA-65 双签认证',
     skipToContent: '跳到正文',
     nav: {
       home: '首页',
-      browse: '浏览目录',
-      trust: '安全透明中心',
-      publish: '发布与本地校验',
+      browse: '发现扩展',
+      trust: '安全透明',
+      publish: '发布扩展',
+      backToWeftale: '返回 Weftale',
       menuOpen: '打开导航菜单',
       langSwitchLabel: 'Switch to English',
       targetLangText: 'English',
@@ -337,50 +368,69 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
       },
     },
     home: {
-      pageTitle: 'Weftale 官方静态扩展商店',
-      pageDesc: '基于 GitHub Pages 与后量子双签体系的 Weftale 扩展目录、零信任权限审计与跨端安装交接中心。',
-      heroTitle: '可审计的 Weftale 扩展目录',
-      heroLead: '每份归档均由开发者与商店使用 ML-DSA-65 独立双签，静态页仅承担透明检索与审计，真实装载权与最终复核始终留在可信宿主内部。',
-      searchPlaceholder: '搜索扩展 ID、名称、中文关键词或标签…',
-      searchButton: '检索目录',
-      browseAll: '浏览全部扩展',
-      verifyPlateTitle: '客户端实时信任探针',
+      pageTitle: 'Weftale 扩展商店',
+      pageDesc: '发现、搜索并安装经过后量子 ML-DSA-65 双签认证的 Weftale 剧情包、皮肤、插件与 Mod。',
+      heroTitle: '发现适合你的 Weftale 扩展',
+      heroLead: '浏览经过开发者与商店 ML-DSA-65 双重签名验证的剧本、主题、功能插件与工坊改造单元。',
+      searchPlaceholder: '搜索扩展名称、关键词、ID 或标签…',
+      searchButton: '搜索扩展',
+      browseAll: '发现全部扩展',
+      allExtensionsTab: '全部扩展',
+      shelfTitle: '精选推荐',
+      shelfViewAll: '探索全部扩展',
+      shelfEmptyTitle: '商店货架已就绪，等待首批扩展上架',
+      shelfEmptyDesc: '当前正式线上目录中尚未收录扩展归档。欢迎发布你的第一款剧情包、界面皮肤或脚本插件。',
+      shelfEmptyBrowseCta: '浏览目录与分片机制',
+      shelfEmptyPublishCta: '提交扩展作品',
+      verifyPlateTitle: '商店签名与信任状态',
       verifyPlateRoot: '可信根版本',
-      verifyPlateCatalog: '目录头序号',
-      verifyPlateRevocation: '吊销全集序号',
-      verifyPlateExpires: '当前列表有效期至',
-      verifyPlateListedCount: '在架扩展总数',
-      verifyPlateLink: '查验根链与公钥指纹',
+      verifyPlateCatalog: '目录序号',
+      verifyPlateRevocation: '吊销序号',
+      verifyPlateExpires: '列表有效期至',
+      verifyPlateListedCount: '在架扩展',
+      verifyPlateLink: '安全透明中心',
+      trustFooterToggle: '展开实时校验摘要与 Head SHA-256',
       tiersHeading: '按扩展档位探索',
+      categoriesHeading: '按分类领域浏览',
       envHeading: '按运行宿主筛选',
       featuredHeading: '精选扩展',
-      featuredNote: '由目录头摘要引用认证（最多展示 12 项）',
+      featuredNote: '由签名目录认证收录',
       noFeatured: '当前目录中尚未配置精选扩展。',
     },
     browse: {
-      pageTitle: '浏览目录 · Weftale 扩展商店',
-      pageDesc: '在纯静态目录分片上渐进检索 Weftale 数据包、资源包、插件、Mod 与分发包。',
-      heading: '扩展目录与分片检索',
-      lead: '支持中英文双字与词元渐进检索；分类/档位/环境组内取并集、跨组取交集，多标签全命中。',
-      searchLabel: '关键词或精确扩展 ID',
-      searchPlaceholder: '例如：atelier.amber-folio、皮肤、codec…',
-      filtersHeading: '条件过滤',
+      pageTitle: '发现扩展 · Weftale 扩展商店',
+      pageDesc: '浏览并检索 Weftale 数据包、资源包、插件、Mod 与分发包。',
+      heading: '发现 Weftale 扩展',
+      lead: '按扩展类型、分类领域、运行宿主与标签实时组合筛选，点击任一扩展可预览权限与安装。',
+      allTab: '全部',
+      searchLabel: '搜索扩展',
+      searchPlaceholder: '搜索扩展名称、功能或 ID（如 amber-folio）…',
+      sortLabel: '排序方式',
+      sortRelevance: '相关度',
+      sortNameAsc: '名称 A–Z',
+      sortIdAsc: '扩展 ID',
+      viewListLabel: '列表视图',
+      viewGridLabel: '网格视图',
+      filtersHeading: '筛选条件',
       categoryGroup: '分类领域',
       kindGroup: '扩展档位',
-      envGroup: '运行环境',
-      tagGroup: '常用标签',
-      includeUnlistedLabel: '同时显示全版本已撤架的历史条目',
-      resetFilters: '重置筛选',
+      envGroup: '支持环境',
+      tagGroup: '热门标签',
+      otherOptionsGroup: '上架状态',
+      includeUnlistedLabel: '显示全版本已撤架条目',
+      resetFilters: '重置',
+      clearAllBtn: '清除全部筛选',
+      activeFiltersLabel: '当前筛选',
       shardProgressLoading: (scanned, total, matched) =>
-        `已检索 ${scanned} / ${total} 分片 · 当前命中 ${matched} 项`,
+        `正在扫描 ${scanned} / ${total} 分片 · ${matched} 项匹配`,
       shardProgressDone: (total, matched) =>
-        `已扫描全部 ${total} / ${total} 分片 · 共匹配 ${matched} 项`,
-      shardFallbackSsg: (count) => `静态快照预览：共收录 ${count} 项扩展（启用 JavaScript 可跨分片即时过滤）`,
-      noResults: '已扫完全部分片，未找到同时满足上述条件的扩展。可尝试精简关键词或重置左侧过滤条件。',
-      unlistedBadge: '全版本已撤架',
-      latestStable: '最新稳定版',
-      noStableVersion: '仅预发行 / 历史行',
-      viewAudit: '查看审计与安装',
+        `共 ${matched} 项扩展（已核验 ${total} 个分片）`,
+      shardFallbackSsg: (count) => `共收录 ${count} 项扩展`,
+      noResults: '没有找到符合当前筛选条件的扩展。可尝试调整关键词或清除部分筛选条件。',
+      unlistedBadge: '已撤架',
+      latestStable: '最新',
+      noStableVersion: '预发行',
+      viewAudit: '查看详情',
     },
     detail: {
       backToBrowse: '返回扩展目录',
@@ -454,6 +504,16 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
       hostRangeLabel: '兼容宿主范围',
       licenseLabel: '开源/授权协议',
       categoryLabel: '分类',
+      tabOverview: '概览与权限',
+      tabVersions: '版本历史',
+      tabAudit: '签名与溯源',
+      compatibilityCardTitle: '兼容性与扩展信息',
+      packageIdLabel: '扩展 ID',
+      environmentsLabel: '运行环境',
+      selectVersionBtn: '选择此版本',
+      selectedVersionBtn: '当前版本',
+      customHostSummary: '自定义 Weftale 网页宿主（高级）',
+      byPublisher: (name) => `由 ${name} 发布`,
     },
     trust: {
       pageTitle: '安全透明中心 · Weftale 扩展商店',
@@ -529,13 +589,14 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
   },
   en: {
     brandName: 'Weftale Extension Shop',
-    brandTagline: 'Static Registry · Post-Quantum Signed',
+    brandTagline: 'Official Registry · ML-DSA-65 Signed',
     skipToContent: 'Skip to main content',
     nav: {
-      home: 'Overview',
-      browse: 'Browse',
-      trust: 'Trust & Transparency',
-      publish: 'Publish & Validate',
+      home: 'Home',
+      browse: 'Discover',
+      trust: 'Trust Center',
+      publish: 'Publish',
+      backToWeftale: 'Weftale App',
       menuOpen: 'Open navigation menu',
       langSwitchLabel: '切换到中文界面',
       targetLangText: '中文',
@@ -592,50 +653,69 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
       },
     },
     home: {
-      pageTitle: 'Weftale Official Extension Shop',
-      pageDesc: 'Auditable static registry for Weftale extensions backed by GitHub Pages, dual ML-DSA-65 signatures, and zero-trust host handoff.',
-      heroTitle: 'Auditable Weftale Extension Registry',
-      heroLead: 'Every release is dual-signed with ML-DSA-65 by its publisher and the registry. This static storefront handles transparent discovery and audit only; final closure verification and permission approval always happen inside your trusted Weftale host.',
-      searchPlaceholder: 'Search by extension ID, name, keyword, or tag…',
-      searchButton: 'Search Registry',
-      browseAll: 'Browse All Extensions',
-      verifyPlateTitle: 'Live Client Trust Instrument',
-      verifyPlateRoot: 'Trusted Root Version',
-      verifyPlateCatalog: 'Catalog Head Sequence',
-      verifyPlateRevocation: 'Revocation List Sequence',
-      verifyPlateExpires: 'Current Metadata Valid Until',
-      verifyPlateListedCount: 'Listed Extensions',
-      verifyPlateLink: 'Inspect Root Chain & Key Fingerprints',
-      tiersHeading: 'Explore by Tier',
-      envHeading: 'Filter by Host Runtime',
+      pageTitle: 'Weftale Extension Shop',
+      pageDesc: 'Discover and install ML-DSA-65 dual-signed datapacks, resourcepacks, plugins, mods, and bundles for Weftale.',
+      heroTitle: 'Discover extensions for Weftale',
+      heroLead: 'Browse scenarios, UI skins, isolated codecs, and studio mods signed by both their creators and the official registry.',
+      searchPlaceholder: 'Search extensions by name, keyword, ID, or tag…',
+      searchButton: 'Search',
+      browseAll: 'Browse All',
+      allExtensionsTab: 'All Content',
+      shelfTitle: 'Featured Showcase',
+      shelfViewAll: 'Browse all extensions',
+      shelfEmptyTitle: 'The storefront is ready for its first releases',
+      shelfEmptyDesc: 'No live extensions are published yet. Submit the first datapack, skin, or plugin, or explore the cryptographic trust center.',
+      shelfEmptyBrowseCta: 'Explore Directory',
+      shelfEmptyPublishCta: 'Submit an Extension',
+      verifyPlateTitle: 'Registry Trust Status',
+      verifyPlateRoot: 'Trusted Root',
+      verifyPlateCatalog: 'Catalog Seq',
+      verifyPlateRevocation: 'Revocation Seq',
+      verifyPlateExpires: 'Valid Until',
+      verifyPlateListedCount: 'Listed',
+      verifyPlateLink: 'Trust Center',
+      trustFooterToggle: 'Inspect live ML-DSA-65 digests & Head SHA-256',
+      tiersHeading: 'Explore by Content Type',
+      categoriesHeading: 'Browse by Category',
+      envHeading: 'Compatible Runtimes',
       featuredHeading: 'Featured Extensions',
-      featuredNote: 'Authenticated by CatalogHead index reference (up to 12 items)',
+      featuredNote: 'Verified by CatalogHead index',
       noFeatured: 'No featured extensions are currently listed in this snapshot.',
     },
     browse: {
-      pageTitle: 'Browse Directory · Weftale Extension Shop',
-      pageDesc: 'Progressively search Weftale datapacks, resourcepacks, plugins, mods, and bundles across static catalog shards.',
-      heading: 'Directory & Progressive Shard Search',
-      lead: 'Client Worker normalizes Unicode NFKC, splits CJK bigrams and Latin terms; union within groups, intersection across groups, all-match tags.',
-      searchLabel: 'Query or exact extension ID',
-      searchPlaceholder: 'e.g. atelier.amber-folio, codec, skin…',
+      pageTitle: 'Discover Extensions · Weftale Extension Shop',
+      pageDesc: 'Discover and filter Weftale datapacks, resourcepacks, plugins, mods, and bundles.',
+      heading: 'Discover extensions',
+      lead: 'Filter by content type, category, runtime environment, and tags with live client-side shard verification.',
+      allTab: 'All',
+      searchLabel: 'Search extensions',
+      searchPlaceholder: 'Search by name, keyword, or ID (e.g. amber-folio)…',
+      sortLabel: 'Sort by',
+      sortRelevance: 'Relevance',
+      sortNameAsc: 'Name (A–Z)',
+      sortIdAsc: 'Package ID',
+      viewListLabel: 'List view',
+      viewGridLabel: 'Grid view',
       filtersHeading: 'Filters',
       categoryGroup: 'Category',
-      kindGroup: 'Tier / Kind',
-      envGroup: 'Runtime Environment',
+      kindGroup: 'Content Type',
+      envGroup: 'Environment',
       tagGroup: 'Tags',
-      includeUnlistedLabel: 'Include fully yanked / unlisted packages',
-      resetFilters: 'Reset Filters',
+      otherOptionsGroup: 'Availability',
+      includeUnlistedLabel: 'Show fully yanked packages',
+      resetFilters: 'Reset',
+      clearAllBtn: 'Clear all filters',
+      activeFiltersLabel: 'Active filters',
       shardProgressLoading: (scanned, total, matched) =>
-        `Scanning ${scanned} / ${total} shards · ${matched} matched`,
+        `Scanning ${scanned} / ${total} shards · ${matched} matches`,
       shardProgressDone: (total, matched) =>
-        `Scanned all ${total} / ${total} shards · ${matched} matched`,
-      shardFallbackSsg: (count) => `Static snapshot index: ${count} packages (enable JavaScript for progressive Worker filtering)`,
-      noResults: 'All shards scanned — no packages matched your active query and filters. Clear filters or refine your query.',
-      unlistedBadge: 'Unlisted (All Yanked)',
-      latestStable: 'Latest Stable',
-      noStableVersion: 'Pre-release / History Only',
-      viewAudit: 'Audit & Install',
+        `${matched} extensions (${total} verified shards)`,
+      shardFallbackSsg: (count) => `${count} extensions listed`,
+      noResults: 'No extensions matched your current search or filters. Clear a filter or try another query.',
+      unlistedBadge: 'Yanked',
+      latestStable: 'Latest',
+      noStableVersion: 'Pre-release',
+      viewAudit: 'View details',
     },
     detail: {
       backToBrowse: 'Back to Directory',
@@ -709,6 +789,16 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
       hostRangeLabel: 'Host Compatibility',
       licenseLabel: 'License',
       categoryLabel: 'Category',
+      tabOverview: 'Overview',
+      tabVersions: 'Versions',
+      tabAudit: 'Security & Audit',
+      compatibilityCardTitle: 'Compatibility & Details',
+      packageIdLabel: 'Package ID',
+      environmentsLabel: 'Environments',
+      selectVersionBtn: 'Select version',
+      selectedVersionBtn: 'Selected',
+      customHostSummary: 'Custom Web Host Origin (Advanced)',
+      byPublisher: (name) => `by ${name}`,
     },
     trust: {
       pageTitle: 'Trust & Transparency · Weftale Extension Shop',
