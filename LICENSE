@@ -1,3 +1,29 @@
+LICENSE SCOPE NOTICE / 许可适用范围说明
+
+[简体中文]
+1. 本仓库自身代码：本仓库（weftale-extension-shop）自身的全部原创源码、协议与安装器
+   核心、CLI、流水线工具、静态商店前端源码及文档，均依据下文所附纯 GNU Affero
+   General Public License v3.0（AGPL-3.0-only）原文分发，不附带额外附加条款。
+2. 独立扩展与 Release 边界：本 LICENSE 不对本仓库承载的各个扩展插件 Release
+   （ext-<id>-release）或商店目录（/v1/）所索引的第三方/创作者扩展包进行整体覆盖
+   或强制重授权；各个插件的许可协议一律以各个插件清单（manifest.signed.license）
+   及其归档内的实际声明为准。
+
+[English]
+1. Repository Source Code: All original source code, protocol/installer core, CLI,
+   pipeline tooling, storefront source, and documentation in this repository
+   (weftale-extension-shop) are distributed under pure GNU Affero General Public
+   License v3.0 (AGPL-3.0-only) as set forth verbatim below, with no additional
+   terms.
+2. Extension Releases & Packages: This LICENSE does NOT override or impose
+   repository-wide licensing onto individual extension GitHub Releases
+   (ext-<id>-release) or extension packages indexed by the shop catalog (/v1/).
+   Each extension package is governed solely by its own declared license (as
+   specified in its signed manifest and accompanying package notices).
+
+The verbatim text of GNU Affero General Public License v3.0 begins below.
+================================================================================
+
                     GNU AFFERO GENERAL PUBLIC LICENSE
                        Version 3, 19 November 2007
 
