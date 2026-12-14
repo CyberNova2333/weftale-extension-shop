@@ -542,78 +542,6 @@ html.adv-appearance-shift * {
   font-size: 0.72rem;
 }
 
-.trust-strip {
-  background: var(--canvas-default);
-  border-bottom: 1px solid var(--border-muted);
-  font-size: 0.8rem;
-  color: var(--fg-muted);
-}
-
-.trust-strip[data-trust-state="expired"],
-.trust-strip[data-trust-state="invalid"] {
-  background: var(--danger-subtle);
-  border-bottom-color: var(--danger-fg);
-  color: var(--fg-default);
-}
-
-.trust-strip[data-trust-state="crypto-unavailable"],
-.trust-strip[data-trust-state="offline"] {
-  background: var(--warning-subtle);
-  border-bottom-color: var(--warning-fg);
-  color: var(--fg-default);
-}
-
-.trust-strip-inner {
-  width: min(1280px, calc(100% - 32px));
-  margin: 0 auto;
-  padding: 6px 0;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  flex-wrap: wrap;
-  gap: 6px 16px;
-}
-
-.trust-status-left {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.trust-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent-fg);
-  flex-shrink: 0;
-}
-
-.trust-strip[data-trust-state="verified"] .trust-dot {
-  background: var(--success-fg);
-}
-
-.trust-strip[data-trust-state="crypto-unavailable"] .trust-dot,
-.trust-strip[data-trust-state="offline"] .trust-dot {
-  background: var(--warning-fg);
-}
-
-.trust-strip[data-trust-state="expired"] .trust-dot,
-.trust-strip[data-trust-state="invalid"] .trust-dot {
-  background: var(--danger-fg);
-}
-
-.trust-strip-link {
-  color: var(--accent-fg);
-  font-weight: 600;
-  display: inline-flex;
-  align-items: center;
-  min-height: 28px;
-}
-
-.trust-strip-link:hover {
-  text-decoration: underline;
-}
-
 .shop-main {
   flex: 1;
   width: min(1280px, calc(100% - 32px));
@@ -1165,60 +1093,6 @@ html.dark .pkg-icon {
 .pill-link:hover {
   border-color: var(--accent-fg);
   color: var(--accent-fg);
-}
-
-/* Home Bottom Registry Trust Summary Bar (preserves #live-plate-* IDs cleanly) */
-.home-trust-footer {
-  margin-top: 38px;
-  background: var(--plate-metal);
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xl);
-  padding: 18px 22px;
-}
-
-.home-trust-summary-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px 20px;
-}
-
-.home-trust-metrics {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 14px 24px;
-}
-
-.home-trust-metric {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 7px;
-  font-size: 0.84rem;
-}
-
-.home-trust-metric .plate-label {
-  font-size: 0.78rem;
-}
-
-.home-trust-digest-details {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid var(--border-muted);
-}
-
-.home-trust-digest-details summary {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  color: var(--accent-fg);
-  cursor: pointer;
-}
-
-.home-trust-digest-body {
-  margin-top: 10px;
-  display: grid;
-  gap: 8px;
 }
 
 /* Storefront Package Cards: List Mode (Modrinth default) & Grid Mode */
@@ -2309,7 +2183,6 @@ html.serious-mode .adv-appearance-host .bear {
   .header-bar,
   .shop-main,
   .demo-strip-inner,
-  .trust-strip-inner,
   .footer-inner {
     width: calc(100% - 24px);
   }

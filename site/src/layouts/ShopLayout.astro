@@ -148,21 +148,6 @@ const cspContent =
       </aside>
     )}
 
-    <section
-      id="live-trust-bar"
-      class="trust-strip"
-      data-trust-state="checking"
-      aria-live="polite"
-    >
-      <div class="trust-strip-inner">
-        <div class="trust-status-left">
-          <span class="trust-dot" aria-hidden="true"></span>
-          <span id="live-trust-text">{t.trustBar.checking}</span>
-        </div>
-        <a class="trust-strip-link" href={`/${locale}/trust/`}>{t.nav.trust}</a>
-      </div>
-    </section>
-
     <main id="main-content" class="shop-main">
       <slot />
     </main>

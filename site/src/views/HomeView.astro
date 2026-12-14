@@ -1,6 +1,5 @@
 ---
 import PackageCard from '../components/PackageCard.astro';
-import CopyField from '../components/CopyField.astro';
 import { CATEGORY_LIST, getCategoryDescription, getCategoryLabel, MESSAGES, type Locale } from '../lib/i18n';
 import { CATEGORY_ICON_PATHS, ENV_ICON_PATHS, KIND_ICON_PATHS } from '../lib/pkg-icon';
 import type { VerifiedShopSnapshot } from '../lib/snapshot';
@@ -12,8 +11,6 @@ interface Props {
 
 const { locale, snapshot } = Astro.props;
 const t = MESSAGES[locale];
-const head = snapshot.signedHead.signed;
-const rev = snapshot.signedRevocationList.signed;
 const kinds = ['datapack', 'resourcepack', 'plugin', 'mod', 'bundle'] as const;
 const envs = ['browser', 'desktop'] as const;
 
@@ -130,42 +127,3 @@ const showcaseCards =
     ))}
   </div>
 </section>
-
-<aside class="audit-plate home-trust-footer" aria-labelledby="home-verify-plate-title">
-  <div class="home-trust-summary-row">
-    <div class="home-trust-metrics">
-      <strong id="home-verify-plate-title">{t.home.verifyPlateTitle}</strong>
-      <span id="live-plate-badge" class="badge badge-accent">SSG</span>
-      <span class="home-trust-metric">
-        <span class="plate-label">{t.home.verifyPlateRoot}</span>
-        <strong id="live-plate-root" class="mono">v{head.rootVersion}</strong>
-      </span>
-      <span class="home-trust-metric">
-        <span class="plate-label">{t.home.verifyPlateCatalog}</span>
-        <strong id="live-plate-cat" class="mono">#{head.sequence}</strong>
-      </span>
-      <span class="home-trust-metric">
-        <span class="plate-label">{t.home.verifyPlateRevocation}</span>
-        <strong id="live-plate-rev" class="mono">#{rev.sequence}</strong>
-      </span>
-      <span class="home-trust-metric">
-        <span class="plate-label">{t.home.verifyPlateListedCount}</span>
-        <strong id="live-plate-count" class="mono">{snapshot.index.listedCount}</strong>
-      </span>
-      <span class="home-trust-metric">
-        <span class="plate-label">{t.home.verifyPlateExpires}</span>
-        <span id="live-plate-exp" class="mono">{head.expiresAt}</span>
-      </span>
-    </div>
-
-    <a class="btn btn-pill" href={`/${locale}/trust/`}>{t.home.verifyPlateLink}</a>
-  </div>
-
-  <details class="home-trust-digest-details">
-    <summary>{t.home.trustFooterToggle}</summary>
-    <div class="home-trust-digest-body">
-      <span class="plate-label">Head SHA-256</span>
-      <CopyField value={snapshot.headSha256} locale={locale} />
-    </div>
-  </details>
-</aside>
