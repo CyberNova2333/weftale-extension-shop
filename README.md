@@ -1,123 +1,127 @@
-# Weftale Extension Shop
+<p align="center">
+  <img src="site/public/favicon.svg" alt="Weftale 扩展商店" width="76" height="76" />
+</p>
 
-weftale 扩展商店的协议与实现。数据层与托管方案已定型为 **GitHub Pages（`https://shop.weftale.cbnv.me`，Astro 7 中英双语静态站 + `/v1/` 静态元数据 JSON）+ 单插件独立 GitHub Release（`ext-<id>-release/<sha256hex>.zip`）**，辅以月度状态账本与独立后量子信任验证。项目目录与现有远端仓库名为 `weftale-extension-shop`；“extension store”指同一建设目标。
+<h1 align="center">Weftale 扩展商店 (<code>weftale-extension-shop</code>)</h1>
 
-**当前阶段：P1 已完成；P2 商店侧双页面浏览器验收已通过（主框架 Linux WebKitGTK 原生契约待补）；阶段 1 CLI/控制面、阶段 2 Astro 7 双语静态前端（已实测 Edge 158 与 Firefox 161.0.1），以及阶段 3 商店侧纯安装器核心 [`src/installer/`](src/installer/index.mjs)、上线样板与宿主 P3 接入规格草案已落地（2026-12-06），全量 `npm test` 163 项通过。** 尚未完成 WebKit 浏览器实测、线上 GitHub 仓库部署及 `weftale` 宿主侧编码接入；当前不能从商店完成生产安装。
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/License-AGPL--3.0--only-blue.svg" alt="License: AGPL-3.0-only" /></a>
+  <a href="https://shop.weftale.cbnv.me/"><img src="https://img.shields.io/badge/Shop-shop.weftale.cbnv.me-0969da.svg" alt="Shop" /></a>
+  <a href="https://github.com/CyberNova2333/weftale-extension-shop/actions/workflows/release-pages.yml"><img src="https://github.com/CyberNova2333/weftale-extension-shop/actions/workflows/release-pages.yml/badge.svg" alt="Deploy Pages" /></a>
+  <a href="package.json"><img src="https://img.shields.io/badge/Node-%3E%3D26.14.0-339933.svg" alt="Node &gt;= 26.14.0" /></a>
+</p>
 
-## 阅读路径
+<p align="center">
+  <strong>简体中文</strong> | <a href="README.en.md">English</a>
+</p>
 
-| 文件 | 用途 |
-| --- | --- |
-| [GitHub Pages 架构设计](docs/github-pages-architecture.md) | **已定型方案**：四源拓扑、单插件独立 Release、月度账本、Protected Environments、Astro 7 中英双语前端与 P3 闭环 |
-| [Weftale 宿主阶段 3 接入规格](docs/p3-host-integration-spec.md) | 面向主框架私有设计文稿的 P3 接口登记草案、Web/Tauri 落点、Rust 5 条白名单路由与四层验收矩阵 |
-| [上线与运维手册](docs/launch-runbook.md) | 离线 2-of-3 `SLH-DSA` 根仪式、Protected Environments 配置、分支 Ruleset 与紧急吊销 SOP |
-| [起步示例数据包](examples/starter-datapack/README.md) | 原创 `starter.hello-chronicle` 示例打 ZIP、本地签名与首个 PR 指引 |
-| [阶段 3 商店侧就绪报告](docs/phase3-shop-readiness-report.md) | 纯 `src/installer/` P3 核心、Firefox 161 实测结果、全流程干跑预演与全量回归 |
-| [阶段 2 实施记录](docs/phase2-implementation-report.md) | `site/` Astro 7 中英双语前端、严格 `<meta>` CSP 审计、客户端实时验签与 Edge 158 端到端实测 |
-| [阶段 0/1 实施记录](docs/phase1-implementation-report.md) | 双页面 Edge 验收、`weftale-shop` CLI、控制面工具与 GitHub Actions 工作流 |
-| [架构与静态分发协议 v1](docs/registry-v1.md) | 发行对象、根和吊销、PR/发布、跨 Origin 安装、更新回滚及宿主接点 |
-| [实施登记](docs/implementation-plan.md) | 本批范围、实施参数与后续顺序 |
-| [P1 实施与验收记录](docs/implementation-report.md) | 协议核心、104 项测试与实际限制 |
-| [P2 宿主接入与 Registry 状态层](docs/p2-host-foundation.md) | 受管装载、宿主绑定、状态控制器与 IndexedDB CAS 设计 |
-| [P2 实施与验收记录](docs/p2-implementation-report.md) | 当前实现范围、测试结果、原生验收阻塞与后续门槛 |
-| [协议数据类型](spec/registry-v1.d.ts) | 外部 JSON 数据契约 |
-| [运行时入口](src/protocol/index.mjs) · [API 类型](src/protocol/index.d.mts) · [安装器入口](src/installer/index.mjs) | 校验、签名、状态与纯粹 P3 闭包/事务函数 |
-| [设计复核](docs/design-review.md) | 主框架固定源码证据及设计阶段结论 |
-| [类型用例](spec/contract-cases.ts) · [API 用例](spec/api-cases.mts) · [安装器用例](spec/installer-cases.mts) | 编译期正反例；运行时测试位于 `test/` |
+<p align="center">
+  <a href="https://shop.weftale.cbnv.me/">在线扩展商店</a> · <a href="#核心能力与运行流">核心能力</a> · <a href="#快速开始">快速开始</a> · <a href="#选型前常见问题">常见问题</a> · <a href="#阅读路径">阅读路径</a> · <a href="#许可协议与边界">许可协议</a>
+</p>
 
-## 已实现的能力
+[Weftale · 织叙](https://github.com/CyberNova2333/weftale) 官方扩展商店协议核心、安装器原语、发布流水线与双语静态前端仓库。站点采用 **GitHub Pages（`https://shop.weftale.cbnv.me/`，Astro 7 中英双语静态站 + `/v1/` 静态签名元数据 JSON）+ 单插件独立 GitHub Release（`ext-<id>-release/<sha256hex>.zip`）** 架构，配套月度不可变账本（`ledger-YYYY-MM`）、[`weftale-shop`](src/cli/weftale-shop.mjs) 命令行工具及零第三方运行库依赖的后量子验签与安装闭环核心。
 
-- 严格 UTF-8 JSON、重复键拒绝、JCS、Base64url、字节/深度/节点预算。
-- 18 类公共对象的结构及对象内语义校验，包括角色、单元执行等级、版本与环境依赖、目录排序、回执图的环和深度。
-- 无构建后缀的 SemVer、精确版本和闭开区间；大数字组件按字符串比较，不丢精度。
-- SHA-256、公钥指纹、域分离签名字节、开发者与发行双签、SLH 根阈值及连续旧/新根轮换。
-- 根和在线元数据的时间检查、序号下限、低序号、同序异文、日常吊销规则不可删改，以及退役发行密钥的精确历史清单许可。
-- 所有异步验签输入先复制并冻结；验收结果是候选，交由可信宿主完成状态比较和原子提交。
+协议与状态核心、纯安装器原语、`Root v1` 离线根锚点（[`trust/roots/1.json`](trust/roots/1.json)）、自动化发布工作流与线上 `https://shop.weftale.cbnv.me/` 已部署运行（`npm test` 167 项全过，覆盖 Chromium/Edge、Firefox 161 与 Linux WebKitGTK 实测）；扩展的最终宿主侧安装与激活由 [Weftale](https://github.com/CyberNova2333/weftale) 独立信任源（`https://trust.weftale.cbnv.me`）及 Tauri 2 原生宿主按 [`docs/p3-host-integration-spec.md`](docs/p3-host-integration-spec.md) 接入完成。
 
-核心不依赖 Node、Tauri、UI 框架或第三方运行库。默认使用 WebCrypto；仅在原生抛出 `NotSupportedError` 时调用可信宿主显式注入的兼容验签器。原生 false、数据错误、操作错误均失败。算法不可用返回 `CRYPTO_UNAVAILABLE`，不会下载实现或降低安全级别。
+## 核心能力与运行流
 
-## 本地运行
+- **严格 JSON / JCS 与 18 类契约对象**：内置零依赖严格 UTF-8 JSON 解析器（拒绝重复键、孤立代理、非规范空白与原型键）、JCS（RFC 8785）规范序列化、无构建后缀精确 SemVer 与闭开区间匹配，以及全部 18 类协议对象的结构与语义校验（[`src/protocol/`](src/protocol/index.mjs)）。
+- **后量子双签、单调水位与防退避门禁**：支持 `ML-DSA-65` 开发者提案／发行／目录／吊销四角色隔离签名与 2-of-3 离线 `SLH-DSA-SHA2-192s` 根证书（支持连续换根与恢复根机制）；强制有效期、序号单调递增、日常吊销规则只增不删改及异步输入冻结复制。
+- **四源拓扑与零服务器 CI 控制面**：[GitHub Actions](.github/workflows/release-pages.yml) 将 PR 无特权校验（[`pr-check.yml`](.github/workflows/pr-check.yml)）与三个隔离的 GitHub Protected Environments（`release-signing`、`revocation-signing`、`catalog-signing`）分离；目录只增保留门禁防回滚或丢包，历史发行 ZIP 按插件 ID 归档至独立 `ext-<id>-release`。
+- **零依赖安装器原语（`@weftale-shop/installer`）**：提供严格的 `#InstallIntent` / `weftale://install`（含 Chromium `< 130` 兼容形态）解析、60 秒单次 128 位 `postMessage` challenge 代理、DAG 依赖闭包求解（`≤16` 层 / `≤128` 包）、权限规范 Diff、独占锁激活回滚及运行态吊销巡检（[`src/installer/`](src/installer/index.mjs)）。
+- **严格 CSP 双语静态商店（`site/`）**：独立子包基于 **Astro 7.4.14**（`output: 'static'`）编译零内联脚本/样式页面，内置全站统一日夜场景切换、`zh`/`en` 双语路由、客户端实时 `ML-DSA-65` 验签、同源模块 Web Worker 分片搜索与纯本地提案／ZIP 离线校验工具。
 
-本批在 Node **26.14.0** 验证。核心与 CLI 测试使用 Node 内置 `test/assert/crypto`，无需安装第三方依赖；前端子包独立位于 `site/`（`pnpm@12.22.0` + `astro@7.4.14`）。
+## 能力定位与明确不能做什么
+
+| 维度 | 能做到什么程度（已实现能力） | 明确不能做什么（非目标与硬限制） |
+| :--- | :--- | :--- |
+| 协议、状态与安装核心 | 严格 JSON/JCS、18 类对象校验、后量子双签、IndexedDB CAS 状态控制器（`adv-registry-v1`）与纯粹 P3 闭包／权限／激活原语；根包**零第三方运行库依赖** | **不信任**自签根、不放宽 `allowFallback` 默认值；默认只调用原生 WebCrypto，仅在 `NotSupportedError`（含 WebKit `'raw-public'` 二次探测）时调用显式注入的可信后端；函数本身不替代宿主 UI 裁决 |
+| 静态分发与 Release 控制面 | `shop.weftale.cbnv.me/v1/` 托管 `/v1/head.json`、`revocations.json`、`roots/`、`objects/sha256/` 与 Astro UI；单插件包随 `ext-<id>-release` 独立发布，配合每 3 小时续签探活（[`renew-metadata.yml`](.github/workflows/renew-metadata.yml)） | GitHub Pages 不托管任何扩展 ZIP 二进制；`catalog` / `revocation` / `release` 三密钥分置 Protected Environments，**不把离线 `SLH-DSA` 根私钥接入 CI**；禁止修改或删除历史 `submissions/` 提单 |
+| 商店前端与浏览器验签 | 原生支持 `ML-DSA-65` 的现代 Chromium/Edge 可在商店页完成实时验签并解锁安装入口；无 JS 时详情页仍完整可读源码、Commit、指纹与权限清单 | 商店前端**不持有安装权限或宿主密钥**；当浏览器不支持原生 `ML-DSA-65`（如未配置受托兼容后端的 Firefox 161 / WebKit）时诚实返回 `CRYPTO_UNAVAILABLE` 并**锁定一键安装入口**，绝不静默降级 |
+| 扩展包归属与许可隔离 | 每个扩展包保留原作者声明（`MIT`、`AGPL-3.0-only`、`CC-BY-4.0` 等），在独立签名清单与独立 `ext-<id>-release` 中明确标注 | **不用仓库的 AGPLv3 强行覆盖外部扩展插件 Release**；主商店目录初始公开在架数取决于已合并且通过核验的 `submissions/` 提单（本地演示需显式运行 `pnpm --dir site build:demo`） |
+
+```mermaid
+flowchart LR
+  Submit["创作者提单 (submissions/)"] --> PR["pr-check.yml 无特权校验"]
+  PR --> Stage["Protected Environments 角色隔离签名"]
+  Stage --> Rel["ext-&lt;id&gt;-release + ledger-YYYY-MM"]
+  Stage --> Pages["GitHub Pages (shop.weftale.cbnv.me/v1/ + Astro UI)"]
+  Pages --> Shop["商店浏览与客户端实时 ML-DSA-65 验签"]
+  Shop -->|"只读 InstallIntent / challenge"| Host["Weftale 独立信任源 (trust.weftale.cbnv.me / Tauri 2)"]
+  Rel -->|"下载 &lt;sha256hex&gt;.zip 并核验哈希"| Host
+```
+
+## 快速开始
+
+核心协议、CLI 与单元测试基于 **Node.js `>=26.14.0`**，无需安装任何第三方 npm 依赖；静态前端子包位于 [`site/`](site/)，使用 **pnpm `12.x`** 与 **Astro `7.4.14`**。
 
 ```sh
+# 1. 运行全量核心与流水线测试（167 项测试）及密码学自检
 npm test
-npm run shop -- --help
 npm run shop -- verify --self-test
-npm run check -- --help
+
+# 2. 构建并本地预览合成演示数据版双语扩展商店（不修改线上目录）
 pnpm --dir site install --frozen-lockfile --ignore-scripts
 pnpm --dir site build:demo
-node scripts/run-site-browser-verify.mjs
-node scripts/run-site-firefox-verify.mjs
-node scripts/run-release-dry-run.mjs
+pnpm --dir site preview --host 127.0.0.1 --port 4321
 ```
 
-检查一个规范 JSON 文件的结构：
+常用开发、校验、跨引擎实测与提单工具命令索引：
 
-```sh
-npm run check -- ./candidate.json --kind proposal
-```
+| 目标场景 | 执行命令 | 说明与详细入口 |
+| :--- | :--- | :--- |
+| CLI 校验扩展 ZIP 与规范 JSON | `npm run shop -- --help` / `npm run check -- <file> --kind <kind>` | 支持 `--verify`、`keygen`、`root init`、`propose`、`yank` 等；见 [CLI 源码](src/cli/weftale-shop.mjs) |
+| TypeScript 严格契约检查 | `tsc --ignoreConfig --strict --noEmit --target es2022 --lib es2023,dom --module nodenext --moduleResolution nodenext spec/contract-cases.ts spec/api-cases.mts spec/installer-cases.mts` | 验证协议导出、状态机与安装器类型正反例 |
+| 三引擎浏览器端到端实测 | `node scripts/run-site-browser-verify.mjs` / `run-site-firefox-verify.mjs` / `run-site-webkit-verify.mjs` | 覆盖 Chromium/Edge、Firefox WebDriver BiDi 与 WebKitWebDriver；见 [阶段 3 就绪报告](docs/phase3-shop-readiness-report.md) |
+| 全生命周期离线干跑预演 | `node scripts/run-release-dry-run.mjs` | 在隔离临时目录完整演练 `keygen` → `root init` → `propose` → 发布 → `fast-revoke` |
+| 制作示例包并提交商店 PR | `node examples/starter-datapack/build-sample-zip.mjs` | 原创最小 Datapack 打包、签名与首单提交指引见 [`examples/starter-datapack/README.md`](examples/starter-datapack/README.md) |
 
-默认输出 `signatureStatus: "not-checked"`。结构合法不能说明签名可信、命名空间归属正确或允许安装。加上 `--verify` 可以验证提案中的真实开发者签名，但这仍仅说明该密钥签署过提案。
-
-发行清单、根、目录头与吊销列表验签，必须同时提供已由独立渠道信任的根文件及其完整规范字节指纹：
-
-```sh
-npm run check -- ./manifest.json --kind manifest --verify \
-  --trusted-root ./trusted-root.json \
-  --trusted-root-sha256 'sha256:<独立取得的64位小写十六进制指纹>'
-```
-
-上面的指纹是格式示意，使用时替换为实际可信配置。对陌生根现场计算一个指纹不会建立信任。CLI 使用原生 WebCrypto；需要兼容后端的宿主应使用模块 API 并配置已审核的本地实现。
-
-在线元数据可以用 `--previous` 指定**此前已接受的同类原文**，历史发行清单可以用 `--retired-approvals` 指定根固定的批准表。CLI 无网络或信任存储写入；输出的 `candidateWatermark` 尚未提交。连续换根输出 `recoveryRequired: true` 时，必须先验证恢复基线并完成宿主原子恢复。
-
-## 浏览器验证
-
-运行 `node scripts/browser-smoke-server.mjs`，打开它打印的 loopback URL，验证完成后用 Ctrl+C 关闭服务器。该页面直接加载生产 ESM，并分别显示基础检查、原生签名验证和不支持的算法；服务器只提供白名单模块及临时公开签名向量，私钥只存在于测试进程内存。
-
-2026-12-04 的实际 Edge/Chromium 验证中，8 项基础检查通过；ML-DSA-65 原生正例和篡改对照通过，SLH-DSA-SHA2-192s 原生不支持，验证器明确返回 `CRYPTO_UNAVAILABLE`。Node 的 SLH 根阈值测试使用真实密码库的显式测试兼容后端。这两项结果分别记录，不能据此宣称浏览器已有默认 SLH 支持。
-
-## 浏览器与模块 API
+浏览器端最小 ESM 调用示例（[`src/protocol/index.mjs`](src/protocol/index.mjs)）：
 
 ```js
-import {
-  parseStrictJSON, validateDocument, verifyManifest,
-} from './src/protocol/index.mjs';
+import { parseStrictJSON, validateDocument, verifyManifest } from './src/protocol/index.mjs';
 
-// bytes 是已限定长度的 UTF-8 输入。
 const intent = validateDocument(
   parseStrictJSON(bytes, { canonical: true }),
   { kind: 'install-intent' },
 );
 
-// trustedRoot 必须来自宿主已建立的信任状态。
-const candidate = await verifyManifest(manifestBytes, {
-  trustedRoot,
-  now: Date.now(),
-});
+// trustedRoot 必须来自宿主已建立的可信锚点与持久化状态
+const candidate = await verifyManifest(manifestBytes, { trustedRoot, now: Date.now() });
 ```
 
-`validateDocument` 返回原对象，只证明结构合法。`verifyManifest` 返回深冻结快照与摘要，只证明规定签名和根角色授权；目录状态、吊销匹配、完整 ZIP、宿主能力、用户本次批准及安装互斥仍须分别验证。不要把 `InstallIntent` 或合法 challenge 当作安装授权。
+`validateDocument` 仅证明结构合规；`verifyManifest` 返回深冻结快照，仍须与可信目录头、吊销列表、完整 ZIP `SHA-256`、`InstallClosure` 及独立信任源用户裁决共同闭环。
 
-`verifyRoot` 要求显式可信锚。普通换根必须连续且满足旧/新根阈值；同版本必须完整字节一致。`acceptCatalogHead` 与 `acceptRevocationList` 的 `previous` 也必须来自此前已接受状态。宿主必须在最终事务内重新比较最新状态，函数本身不提供数据库锁或跨窗口安装互斥。
+## 选型前常见问题
 
-类型检查可使用现有 TypeScript 7.0.2：
+### 为什么采用 GitHub Pages + 单插件独立 Release，而不是自建后端？
 
-```sh
-tsc --ignoreConfig --strict --noEmit --target es2022 --lib es2023,dom \
-  --module nodenext --moduleResolution nodenext \
-  spec/contract-cases.ts spec/api-cases.mts spec/installer-cases.mts
-```
+GitHub Pages 仅承载 Astro 静态页面与内容寻址的 `/v1/` JSON 元数据，彻底避开 Pages 单站 `1 GiB` 容量上限；每个扩展按 `ext-<id>-release/<sha256hex>.zip` 独立归档，大包或历史版本互不挤占，同时让控制面可完全审计、零自建服务器运维。
 
-## 后续实施
+### 商店网页能直接跳过宿主把扩展装进浏览器吗？遇到 Firefox / WebKit 不支持 `ML-DSA-65` 怎么办？
 
-已确认采用 **GitHub Pages + 单插件独立 GitHub Release + Astro 7 中英双语静态前端** 路线（见 [GitHub Pages 架构设计](docs/github-pages-architecture.md)、[上线与运维手册](docs/launch-runbook.md) 与 [阶段 3 商店侧就绪报告](docs/phase3-shop-readiness-report.md)）：
-1. 仓库上线准备：配置三个 Protected Environments、Ruleset 保护与自定义域 DNS，推送后完成线上发布与 WebKit 跨引擎探活；
-2. 阶段 3 宿主接线：按 [Weftale 宿主阶段 3 接入规格](docs/p3-host-integration-spec.md) 接入依赖图安装事务、Web Locks 互斥与运行态吊销巡检。完整主框架证据见 [weftale](https://github.com/CyberNova2333/weftale)。
+不能。`https://shop.weftale.cbnv.me` 是无特权发现与校验展示源，只向 `https://trust.weftale.cbnv.me` 或桌面深链 `weftale://install` 传递只读 `InstallIntent`。客户端原生 WebCrypto 不支持 `ML-DSA-65` 时会诚实报告 `CRYPTO_UNAVAILABLE` 并禁用一键安装按钮；完整 `verifyFallback` 适配位于 [Weftale](https://github.com/CyberNova2333/weftale) 独立信任页。
 
-## English overview
+### 为什么根目录没有任何第三方 npm 运行依赖，只有 `site/` 引入了 `Astro`？
 
-This repository contains the architecture and implementation of the Weftale extension shop across P1 (strict JSON/JCS, schema/semantic checks, post-quantum verification), P2 (registry state controller / IndexedDB CAS, verified by real dual-window Edge browser tests), Phase 1 (`weftale-shop` PQ CLI, admission policy skeleton, PR/release/catalog/preservation-gate pipeline tools, and GitHub Actions workflows), Phase 2 (isolated `site/` `astro@7.4.14` bilingual zh-CN/en static storefront with strict `<meta>` CSP, native WebCrypto `ML-DSA-65` live verification, progressive module Web Worker search, post-SSG live revocation interception, and local offline proposal validation, verified empirically across both headless Edge 158 and Firefox 161.0.1), and Phase 3 shop-side pure installer primitives (`src/installer/`: intent parsing, single-use challenge broker, DAG dependency closure solver, permission diffing, approval & activation transaction engine, and runtime revocation sweep), plus the host P3 integration spec ([`docs/p3-host-integration-spec.md`](docs/p3-host-integration-spec.md)), starter showcase generator ([`examples/starter-datapack/`](examples/starter-datapack/README.md)), and end-to-end production dry-run (`scripts/run-release-dry-run.mjs`), verified with 163 passing Node tests. The root core remains native ESM with zero third-party runtime dependencies.
+`src/protocol/`、`src/state/`、`src/storage/`、`src/installer/` 与 `src/cli/` 需要直接被浏览器、Node CLI 与未来宿主内嵌复用，保持零第三方运行时依赖可避免供应链膨胀与循环升级风险；静态前端子包 [`site/`](site/package.json) 的 `Astro` 仅在构建期生成静态 HTML 与原生脚本。
 
-The deployment and storefront architecture is finalized (2026-12-06) as **GitHub Pages (`https://shop.weftale.cbnv.me`, hosting the Astro 7 bilingual zh-CN/en static storefront and `/v1/` metadata JSON) + one dedicated GitHub Release per extension ID (`ext-<id>-release/<sha256hex>.zip`)** with monthly ledger snapshots and Protected Environments key custody. WebKit browser runs, live GitHub Actions deployment, and `weftale` host-side Phase 3 integration remain pending/upcoming and are not claimed as live-deployed. Native post-quantum support and explicit trusted fallback verification are reported separately.
+### 提交到商店的扩展插件会自动变成 AGPLv3 吗？
+
+不会。本仓库的 AGPLv3 许可仅约束商店项目自身源码，不会覆盖通过 `ext-<id>-release` 发布的第三方或个人扩展包，各插件仍依其清单与包内声明的协议授权分发。
+
+## 阅读路径
+
+| 读者目标 | 推荐文档与代码入口 | 说明 |
+| :--- | :--- | :--- |
+| 了解整体拓扑、双源隔离与环境配置 | [`docs/github-pages-architecture.md`](docs/github-pages-architecture.md) · [`docs/launch-runbook.md`](docs/launch-runbook.md) | 四源架构设计、Protected Environments、Ruleset 与上线／应急吊销手册 |
+| 查阅协议数据模型与阶段实施记录 | [`docs/registry-v1.md`](docs/registry-v1.md) · [`spec/registry-v1.d.ts`](spec/registry-v1.d.ts) | 18 类公共对象字段、签名域分离与防回滚规则 |
+| 对接 Weftale 宿主 P3 安装闭环 | [`docs/p3-host-integration-spec.md`](docs/p3-host-integration-spec.md) · [`src/installer/index.mjs`](src/installer/index.mjs) | `RegistryCoordinator`、Web Locks / 原生互斥与 Tauri 5 条白名单路由规格 |
+| 查看各阶段验证与实机测试报告 | [`docs/phase3-shop-readiness-report.md`](docs/phase3-shop-readiness-report.md) · [`docs/phase2-implementation-report.md`](docs/phase2-implementation-report.md) | 三引擎实测、全流程干跑预演与严格 CSP 审计细节 |
+| 提交首个扩展包到商店 | [`examples/starter-datapack/README.md`](examples/starter-datapack/README.md) · [`policy/owners/README.md`](policy/owners/README.md) | `starter.hello-chronicle` 示例打包、签名与 PR 准入流程 |
+
+## 许可协议与边界
+
+- **仓库自身源码（纯 AGPLv3）**：本仓库自身的全部源码（包括 `src/` 核心协议、安装器原语与 CLI、`tools/` 控制面流水线工具、`site/` 双语静态商店前端源码及仓库内文档）均以纯 **[GNU Affero General Public License v3.0](LICENSE)**（`AGPL-3.0-only`）开源分发，**不附带额外的第 7 条附加条款，也不对仓库发布的扩展包施加传染性或强制重授权覆盖**。
+- **各个扩展包的独立许可**：经本商店目录索引或在各个独立插件 GitHub Release（`ext-<id>-release`）分发的扩展包，**不适用本仓库整体的 AGPLv3 强制覆盖；各个插件的许可协议一律以各个插件清单（`manifest.signed.license`）及各自发布物内的实际许可声明为准**。
+- **依赖与致谢**：根包 [`package.json`](package.json) 对第三方运行时零依赖；前端静态构建子包 [`site/`](site/package.json) 仅在构建期使用 [Astro](https://astro.build/)（`7.4.14`，MIT 许可）。本项目为 [Weftale](https://github.com/CyberNova2333/weftale) 配套生态基础设施，仓内不含第三方商业剧本或音画资产。
