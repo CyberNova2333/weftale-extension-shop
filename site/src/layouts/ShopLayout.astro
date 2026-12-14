@@ -1,6 +1,7 @@
 ---
 import '../styles/tokens.css';
 import '../styles/global.css';
+import AppearanceToggle from '../components/AppearanceToggle.astro';
 import { DEFAULT_WEB_HOST } from '../lib/handoff.mjs';
 import { HTML_LANG, MESSAGES, switchLocalePath, type Locale } from '../lib/i18n';
 import type { VerifiedShopSnapshot } from '../lib/snapshot';
@@ -98,17 +99,10 @@ const cspContent =
           >
             <span data-effects-text>{t.controls.modeTactile}</span>
           </button>
-          <button
-            type="button"
-            class="control-btn"
-            data-theme-toggle
-            aria-pressed="false"
-            aria-label={t.controls.themeToDark}
-            data-aria-to-dark={t.controls.themeToDark}
-            data-aria-to-light={t.controls.themeToLight}
-          >
-            <span data-theme-icon aria-hidden="true">☀</span>
-          </button>
+          <AppearanceToggle
+            ariaToDark={t.controls.themeToDark}
+            ariaToLight={t.controls.themeToLight}
+          />
         </div>
 
         <details class="mobile-menu">
@@ -135,16 +129,10 @@ const cspContent =
               >
                 <span data-effects-text>{t.controls.modeTactile}</span>
               </button>
-              <button
-                type="button"
-                class="control-btn"
-                data-theme-toggle
-                aria-pressed="false"
-                data-aria-to-dark={t.controls.themeToDark}
-                data-aria-to-light={t.controls.themeToLight}
-              >
-                <span data-theme-icon aria-hidden="true">☀</span>
-              </button>
+              <AppearanceToggle
+                ariaToDark={t.controls.themeToDark}
+                ariaToLight={t.controls.themeToLight}
+              />
             </div>
           </div>
         </details>

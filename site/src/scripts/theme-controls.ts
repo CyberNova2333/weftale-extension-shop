@@ -25,10 +25,16 @@ function syncControls(): void {
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]')) {
     btn.setAttribute('aria-pressed', String(isDark));
+    btn.setAttribute('aria-checked', String(isDark));
     const label = isDark ? btn.dataset.ariaToLight : btn.dataset.ariaToDark;
     if (label) {
       btn.setAttribute('aria-label', label);
       btn.title = label;
+    }
+    const scene = btn.querySelector<HTMLElement>('.scene');
+    if (scene) {
+      scene.classList.toggle('is-night', isDark);
+      scene.classList.toggle('is-day', !isDark);
     }
     const icon = btn.querySelector<HTMLElement>('[data-theme-icon]');
     if (icon) icon.textContent = isDark ? '☾' : '☀';
@@ -72,13 +78,30 @@ export function bindCopyButtons(scope: ParentNode = document): void {
 function initThemeControls(): void {
   const root = document.documentElement;
   const media = window.matchMedia('(prefers-color-scheme: dark)');
+  const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+  let shiftTimer: number | undefined;
+
+  function triggerColorShift(): void {
+    if (reducedMotion.matches || root.classList.contains('serious-mode')) return;
+    root.classList.add('adv-appearance-shift');
+    if (shiftTimer !== undefined) window.clearTimeout(shiftTimer);
+    shiftTimer = window.setTimeout(() => root.classList.remove('adv-appearance-shift'), 760);
+  }
 
   for (const btn of document.querySelectorAll<HTMLButtonElement>('[data-theme-toggle]')) {
     btn.addEventListener('click', () => {
+      triggerColorShift();
       const nextDark = !root.classList.contains('dark');
       root.classList.toggle('dark', nextDark);
       savePref(APPEARANCE_KEY, nextDark ? 'dark' : 'light');
       syncControls();
+    });
+    btn.addEventListener('pointerenter', () => {
+      if (reducedMotion.matches || root.classList.contains('serious-mode')) return;
+      btn.querySelector<HTMLElement>('.scene')?.classList.add('is-hovered');
+    });
+    btn.addEventListener('pointerleave', () => {
+      btn.querySelector<HTMLElement>('.scene')?.classList.remove('is-hovered');
     });
   }
 
