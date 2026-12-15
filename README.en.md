@@ -53,14 +53,37 @@ flowchart LR
 
 ## Quick Start
 
-The core protocol, installer, CLI, and unit tests run on **Node.js `>=26.14.0`** with zero third-party npm dependencies. The static storefront package lives in [`site/`](site/) and uses **pnpm `12.x`** with **Astro `7.4.14`**.
+### For Extension Publishers: Zero-Clone Standalone CLI (Recommended)
+
+Extension authors do not need to clone the repository or download historical submission trees. Download the standalone single-file [`weftale-shop.mjs`](https://shop.weftale.cbnv.me/cli/weftale-shop.mjs) CLI (requires **Node.js `>=26.14.0`**):
 
 ```sh
-# 1. Run full core & pipeline unit tests (167 tests) and crypto self-test
+curl -fsSLO https://shop.weftale.cbnv.me/cli/weftale-shop.mjs
+curl -fsSLO https://shop.weftale.cbnv.me/cli/weftale-shop.mjs.sha256
+sha256sum -c weftale-shop.mjs.sha256
+
+# Inspect archive, sign canonical proposal, and open a single-file PR via GitHub API
+node ./weftale-shop.mjs inspect-zip ./my-pack.zip --environments browser,desktop
+node ./weftale-shop.mjs propose ./my-pack.zip --key ~/keys/pub.pem ... --out ./proposal.json
+node ./weftale-shop.mjs submit ./proposal.json
+```
+
+Alternatively, drop your `proposal.json` into [Publish & Offline Validator](https://shop.weftale.cbnv.me/en/publish/) to verify locally, copy canonical JCS JSON, and jump directly to GitHub Web New File.
+
+### For Maintainers & Contributors: Full Development & Sparse Shallow Clone
+
+The core protocol, installer, CLI, and unit tests run on **Node.js `>=26.14.0`** with zero third-party npm dependencies. The static storefront package lives in [`site/`](site/) and uses **pnpm `12.x`** with **Astro `7.4.14`**. To clone repo code while skipping historical extension submissions, use a sparse partial clone:
+
+```sh
+git clone --filter=blob:none --depth=1 --sparse https://github.com/CyberNova2333/weftale-extension-shop.git
+cd weftale-extension-shop
+git sparse-checkout set --no-cone '/*' '!/submissions/**' '!/policy/owners/**'
+
+# 1. Run full core & pipeline unit tests and crypto self-test
 npm test
 npm run shop -- verify --self-test
 
-# 2. Build and preview the bilingual storefront locally using synthetic demo fixtures
+# 2. Build and preview the bilingual storefront locally (also outputs dist/cli/weftale-shop.mjs)
 pnpm --dir site install --frozen-lockfile --ignore-scripts
 pnpm --dir site build:demo
 pnpm --dir site preview --host 127.0.0.1 --port 4321
@@ -70,7 +93,7 @@ Common verification, build, and submission commands:
 
 | Scenario / Target | Command | Notes & References |
 | :--- | :--- | :--- |
-| CLI inspection & proposal signing | `npm run shop -- --help` / `npm run check -- <file> --kind <kind>` | Supports `--verify`, `keygen`, `root init`, `propose`, `yank`, etc.; see [`src/cli/weftale-shop.mjs`](src/cli/weftale-shop.mjs) |
+| CLI inspection, signing & zero-clone PRs | `npm run shop -- --help` / `npm run build:cli` | Supports `keygen`, `inspect-zip`, `propose`, `yank`, `submit`, `verify`, and single-file bundling; see [`src/cli/weftale-shop.mjs`](src/cli/weftale-shop.mjs) |
 | Strict TypeScript contract check | `tsc --ignoreConfig --strict --noEmit --target es2022 --lib es2023,dom --module nodenext --moduleResolution nodenext spec/contract-cases.ts spec/api-cases.mts spec/installer-cases.mts` | Checks positive and negative type contracts across protocol, state, and installer APIs |
 | Cross-engine browser verification | `node scripts/run-site-browser-verify.mjs` / `run-site-firefox-verify.mjs` / `run-site-webkit-verify.mjs` | Covers Chromium/Edge, Firefox WebDriver BiDi, and WebKitWebDriver; see [`docs/phase3-shop-readiness-report.md`](docs/phase3-shop-readiness-report.md) |
 | End-to-end offline release dry run | `node scripts/run-release-dry-run.mjs` | Simulates `keygen` -> `root init` -> `propose` -> release -> `fast-revoke` in an isolated temp workspace |
@@ -109,6 +132,10 @@ No. `https://shop.weftale.cbnv.me` is an unprivileged discovery origin that only
 ### Does publishing an extension through this shop relicense that extension under AGPLv3?
 
 No. Pure AGPLv3 governs only this repository's own source code and never imposes relicensing on extension archives released under `ext-<id>-release`; each extension retains the license declared by its publisher.
+
+### Do extension authors have to run a full `git clone` of this repository to submit an update?
+
+No. Authors can download the standalone [`weftale-shop.mjs`](https://shop.weftale.cbnv.me/cli/weftale-shop.mjs) bundle and run `weftale-shop submit` to open a single-file PR via the GitHub API, or use the `/en/publish/` validator to copy canonical JSON directly into GitHub Web New File. Maintainers and code contributors can also clone without `submissions/` or `policy/owners/` via `git clone --filter=blob:none --depth=1 --sparse`.
 
 ## Reading Paths
 

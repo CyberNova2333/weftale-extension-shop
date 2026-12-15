@@ -6,11 +6,18 @@ import {
   verifyProposal,
   verifySignature,
 } from '../../../src/protocol/index.mjs';
+import {
+  DEFAULT_SHOP_REPO,
+  buildGitHubWebNewFileUrl,
+  deriveSubmissionTarget,
+} from '../../../src/cli/submission-path.mjs';
 import { MESSAGES, type Locale } from '../lib/i18n';
 import { highestExecutionTier } from '../lib/revocation-match.mjs';
+import { bindCopyButtons } from './theme-controls';
 
 interface PublishPolicyData {
   locale: Locale;
+  repoSlug?: string;
   limits: {
     zip: {
       browserMaxZipBytes: number;
@@ -30,6 +37,19 @@ interface DiagItem {
   ok: boolean;
   label: string;
   detail: string;
+}
+
+async function computeSha256Hex(text: string): Promise<string | undefined> {
+  try {
+    const subtle = globalThis.crypto?.subtle;
+    if (!subtle) return undefined;
+    const digest = await subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(digest))
+      .map(b => b.toString(16).padStart(2, '0'))
+      .join('');
+  } catch {
+    return undefined;
+  }
 }
 
 function addDiag(listEl: HTMLElement, item: DiagItem): void {
@@ -55,6 +75,7 @@ function initPublishValidator(): void {
   if (!dataEl?.textContent) return;
 
   const policy = JSON.parse(dataEl.textContent) as PublishPolicyData;
+  const repoSlug = policy.repoSlug || DEFAULT_SHOP_REPO;
   const t = MESSAGES[policy.locale];
 
   const dropzone = document.getElementById('publish-dropzone');
@@ -67,12 +88,61 @@ function initPublishValidator(): void {
   const resultTitle = document.getElementById('publish-result-title');
   const diagList = document.getElementById('publish-diagnostics');
 
+  const submitPanel = document.getElementById('publish-submit-panel') as HTMLElement | null;
+  const submitPathCode = document.getElementById('publish-submit-path-code') as HTMLElement | null;
+  const submitCryptoWarn = document.getElementById('publish-submit-crypto-warn') as HTMLElement | null;
+  const copyCanonicalBtn = document.getElementById('publish-copy-canonical-btn') as HTMLButtonElement | null;
+  const githubNewLink = document.getElementById('publish-github-new-link') as HTMLAnchorElement | null;
+  const submitCliCode = document.getElementById('publish-submit-cli-code') as HTMLElement | null;
+  const submitCliCopyBtn = document.getElementById('publish-submit-cli-copy') as HTMLButtonElement | null;
+
   if (!textarea || !validateBtn || !resultBox || !resultTitle || !diagList || !statusBadge) return;
+
+  function hideSubmitPanel(): void {
+    if (!submitPanel) return;
+    submitPanel.hidden = true;
+    if (submitPathCode) submitPathCode.textContent = '';
+    if (submitCryptoWarn) submitCryptoWarn.hidden = true;
+    if (copyCanonicalBtn) {
+      copyCanonicalBtn.dataset.copyValue = '';
+      copyCanonicalBtn.textContent = t.publish.copyCanonicalBtn;
+    }
+    if (githubNewLink) githubNewLink.href = '#';
+    if (submitCliCopyBtn) submitCliCopyBtn.dataset.copyValue = '';
+  }
+
+  async function showSubmitPanel(submissionObj: any, cryptoUnavailable: boolean): Promise<void> {
+    if (!submitPanel) return;
+    try {
+      validateDocument(submissionObj, { kind: 'submission' });
+      const canonJson = canonicalize(submissionObj);
+      const hashHex = await computeSha256Hex(canonJson);
+      const target = deriveSubmissionTarget(submissionObj, { hashHex });
+      const ghUrl = buildGitHubWebNewFileUrl(repoSlug, target.targetPath);
+      const cliCmd = `node ./weftale-shop.mjs submit ./${target.requestId}.json --repo ${repoSlug}`;
+
+      if (submitPathCode) submitPathCode.textContent = target.targetPath;
+      if (submitCryptoWarn) submitCryptoWarn.hidden = !cryptoUnavailable;
+      if (copyCanonicalBtn) {
+        copyCanonicalBtn.dataset.copyValue = canonJson;
+        copyCanonicalBtn.textContent = t.publish.copyCanonicalBtn;
+      }
+      if (githubNewLink) githubNewLink.href = ghUrl;
+      if (submitCliCode) submitCliCode.textContent = cliCmd;
+      if (submitCliCopyBtn) submitCliCopyBtn.dataset.copyValue = cliCmd;
+
+      submitPanel.hidden = false;
+      bindCopyButtons(submitPanel);
+    } catch {
+      hideSubmitPanel();
+    }
+  }
 
   async function runValidation(): Promise<void> {
     const raw = textarea!.value.trim();
     diagList!.replaceChildren();
     resultBox!.hidden = false;
+    hideSubmitPanel();
 
     if (!raw) {
       resultBox!.className = 'alert-box alert-warning';
@@ -107,7 +177,7 @@ function initPublishValidator(): void {
       return;
     }
 
-    // Support both Submission ({ action: 'publish' | 'yank', ... }) and bare ReleaseProposal
+    // Support both Submission ({ action: 'publish' | 'yank', ... }) and bare ReleaseProposal / YankRequest
     let mode: 'publish' | 'yank' = 'publish';
     let proposalOrYank: any = parsed;
 
@@ -141,7 +211,7 @@ function initPublishValidator(): void {
           detail: `${proposalOrYank.signed.id}@${proposalOrYank.signed.version} (${proposalOrYank.signed.kind}, tier=${highestExecutionTier(proposalOrYank)})`,
         });
       } else {
-        validateDocument(proposalOrYank, { kind: 'yank' });
+        validateDocument({ action: 'yank', request: proposalOrYank }, { kind: 'submission' });
         items.push({
           ok: true,
           label: t.publish.checkSchema,
@@ -161,6 +231,8 @@ function initPublishValidator(): void {
     }
 
     let summaryBadge = 'VERIFIED';
+    let policyPassed = true;
+    let cryptoUnavailableOnly = false;
 
     if (mode === 'publish') {
       let sigErrorCode: string | null = null;
@@ -211,6 +283,7 @@ function initPublishValidator(): void {
 
       if (policyIssues.length > 0) {
         allOk = false;
+        policyPassed = false;
         summaryBadge = 'BLOCKED';
         items.push({
           ok: false,
@@ -218,7 +291,10 @@ function initPublishValidator(): void {
           detail: policyIssues.join('; '),
         });
       } else {
-        if (!allOk) summaryBadge = sigErrorCode === 'CRYPTO_UNAVAILABLE' ? 'CRYPTO_UNAVAILABLE' : 'BLOCKED';
+        if (!allOk) {
+          summaryBadge = sigErrorCode === 'CRYPTO_UNAVAILABLE' ? 'CRYPTO_UNAVAILABLE' : 'BLOCKED';
+          cryptoUnavailableOnly = sigErrorCode === 'CRYPTO_UNAVAILABLE';
+        }
         items.push({
           ok: true,
           label: t.publish.checkPolicy,
@@ -239,6 +315,7 @@ function initPublishValidator(): void {
         });
       } catch (err) {
         allOk = false;
+        policyPassed = false;
         summaryBadge = 'BLOCKED';
         const code = err instanceof RegistryError ? err.code : 'SIGNATURE_INVALID';
         items.push({ ok: false, label: t.publish.checkSignature, detail: `${code}: ${String(err)}` });
@@ -247,6 +324,14 @@ function initPublishValidator(): void {
     }
 
     renderOutcome(allOk, items, allOk ? 'VERIFIED' : summaryBadge);
+
+    if (policyPassed && (allOk || cryptoUnavailableOnly)) {
+      const canonicalSubmission =
+        mode === 'publish'
+          ? (typeof parsed.action === 'string' ? parsed : { action: 'publish', proposal: proposalOrYank })
+          : (typeof parsed.action === 'string' ? parsed : { action: 'yank', request: proposalOrYank });
+      await showSubmitPanel(canonicalSubmission, cryptoUnavailableOnly);
+    }
   }
 
   function renderOutcome(ok: boolean, items: DiagItem[], badgeLabel: string): void {
@@ -265,6 +350,7 @@ function initPublishValidator(): void {
     textarea.value = '';
     diagList.replaceChildren();
     resultBox.hidden = true;
+    hideSubmitPanel();
     statusBadge.className = 'badge';
     statusBadge.textContent = t.publish.resultIdle;
   });

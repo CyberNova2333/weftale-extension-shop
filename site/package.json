@@ -5,7 +5,7 @@
   "packageManager": "pnpm@12.22.0",
   "scripts": {
     "dev": "astro dev",
-    "build": "astro build",
+    "build": "astro build && node ../tools/site/build-cli.mjs",
     "build:demo": "node ../tools/site/build-demo.mjs",
     "preview": "astro preview"
   },

@@ -1,18 +1,25 @@
 ---
 import limits from '../../../policy/admission/limits.json';
 import taxonomy from '../../../policy/taxonomy/categories.json';
+import { DEFAULT_SHOP_REPO } from '../../../src/cli/submission-path.mjs';
 import CopyField from '../components/CopyField.astro';
 import { MESSAGES, type Locale } from '../lib/i18n';
 
 interface Props {
   locale: Locale;
+  repoSlug?: string;
 }
 
-const { locale } = Astro.props;
+const { locale, repoSlug = DEFAULT_SHOP_REPO } = Astro.props;
 const t = MESSAGES[locale];
+
+const cliCurlCmd =
+  'curl -fsSLO https://shop.weftale.cbnv.me/cli/weftale-shop.mjs && curl -fsSLO https://shop.weftale.cbnv.me/cli/weftale-shop.mjs.sha256 && sha256sum -c weftale-shop.mjs.sha256';
+const sparseCloneCmd = `git clone --filter=blob:none --depth=1 --sparse https://github.com/${repoSlug}.git && cd weftale-extension-shop && git sparse-checkout set --no-cone '/*' '!/submissions/**' '!/policy/owners/**'`;
 
 const safePolicyData = JSON.stringify({
   locale,
+  repoSlug,
   limits,
   categories: taxonomy.categories.map(c => c.id),
 })
@@ -25,6 +32,34 @@ const safePolicyData = JSON.stringify({
   <p>{t.publish.lead}</p>
 </header>
 
+<section class="surface-card publish-cli-card" aria-labelledby="zero-clone-cli-heading">
+  <div>
+    <h2 id="zero-clone-cli-heading">{t.publish.zeroCloneHeading}</h2>
+    <p class="section-note">{t.publish.zeroCloneDesc}</p>
+  </div>
+
+  <div class="host-edit-row">
+    <a class="btn btn-primary" href="/cli/weftale-shop.mjs" download="weftale-shop.mjs">
+      {t.publish.downloadCliBtn}
+    </a>
+    <a class="btn btn-subtle" href="/cli/weftale-shop.mjs.sha256" download="weftale-shop.mjs.sha256">
+      {t.publish.downloadShaBtn}
+    </a>
+  </div>
+
+  <div class="plate-row">
+    <span class="plate-label">{t.publish.cliVerifyLabel}</span>
+    <CopyField value={cliCurlCmd} locale={locale} />
+  </div>
+
+  <details class="advanced-host-details">
+    <summary>{t.publish.sparseCloneSummary}</summary>
+    <div class="plate-row">
+      <CopyField value={sparseCloneCmd} locale={locale} />
+    </div>
+  </details>
+</section>
+
 <section class="section-block" aria-labelledby="steps-heading">
   <div class="section-head">
     <h2 id="steps-heading">{t.publish.stepsHeading}</h2>
@@ -33,20 +68,20 @@ const safePolicyData = JSON.stringify({
     <article class="surface-card">
       <h3>{t.publish.step1Title}</h3>
       <p class="section-note">{t.publish.step1Desc}</p>
-      <CopyField value="npm run shop -- inspect-zip ./my-pack.zip --environments browser,desktop" locale={locale} />
+      <CopyField value="node ./weftale-shop.mjs inspect-zip ./my-pack.zip --environments browser,desktop" locale={locale} />
     </article>
     <article class="surface-card">
       <h3>{t.publish.step2Title}</h3>
       <p class="section-note">{t.publish.step2Desc}</p>
       <CopyField
-        value="npm run shop -- propose ./my-pack.zip --key ~/keys/pub.pem --publisher-name 'Workshop' --category story --license MIT --host-range '>=0.1.0 <1.0.0' --environments browser,desktop --repo https://github.com/you/ext --commit <40-hex> --prebuilt-url https://github.com/you/ext/releases/download/v1.0.0/pack.zip --out proposal.json"
+        value="node ./weftale-shop.mjs propose ./my-pack.zip --key ~/keys/pub.pem --publisher-name 'Workshop' --category story --license MIT --host-range '>=0.1.0 <1.0.0' --environments browser,desktop --repo https://github.com/you/ext --commit <40-hex> --prebuilt-url https://github.com/you/ext/releases/download/v1.0.0/pack.zip --out proposal.json"
         locale={locale}
       />
     </article>
     <article class="surface-card">
       <h3>{t.publish.step3Title}</h3>
       <p class="section-note">{t.publish.step3Desc}</p>
-      <CopyField value="submissions/<namespace>/<id>-<version>.json" locale={locale} />
+      <CopyField value={`node ./weftale-shop.mjs submit ./proposal.json --repo ${repoSlug}`} locale={locale} />
     </article>
   </div>
 </section>
@@ -84,6 +119,54 @@ const safePolicyData = JSON.stringify({
     <div id="publish-result-box" class="alert-box" hidden>
       <strong id="publish-result-title"></strong>
       <ul id="publish-diagnostics" class="diag-list"></ul>
+    </div>
+
+    <div id="publish-submit-panel" class="surface-card publish-submit-panel" hidden>
+      <div class="publish-submit-head">
+        <strong>{t.publish.submitPanelTitle}</strong>
+        <code id="publish-submit-path-code" class="mono"></code>
+      </div>
+      <p id="publish-submit-note" class="section-note">{t.publish.submitPanelDesc}</p>
+      <p id="publish-submit-crypto-warn" class="field-hint" hidden>{t.publish.submitPanelWarnCrypto}</p>
+
+      <div class="host-edit-row">
+        <button
+          type="button"
+          id="publish-copy-canonical-btn"
+          class="btn btn-subtle"
+          data-copy-value=""
+          data-copy-label={t.publish.copyCanonicalBtn}
+          data-copied-label={t.controls.copied}
+        >
+          {t.publish.copyCanonicalBtn}
+        </button>
+        <a
+          id="publish-github-new-link"
+          class="btn btn-primary"
+          href="#"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          {t.publish.openGithubNewBtn}
+        </a>
+      </div>
+
+      <div class="plate-row">
+        <span class="plate-label">{t.publish.submitCliCmdLabel}</span>
+        <div class="digest-well">
+          <code id="publish-submit-cli-code">node ./weftale-shop.mjs submit ./proposal.json</code>
+          <button
+            type="button"
+            id="publish-submit-cli-copy"
+            class="copy-btn"
+            data-copy-value=""
+            data-copy-label={t.controls.copy}
+            data-copied-label={t.controls.copied}
+          >
+            {t.controls.copy}
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 </section>

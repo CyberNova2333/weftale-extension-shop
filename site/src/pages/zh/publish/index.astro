@@ -16,5 +16,5 @@ const snapshot = await getVerifiedShopSnapshot();
   snapshot={snapshot}
   currentPath="/zh/publish/"
 >
-  <PublishView locale={locale} />
+  <PublishView locale={locale} repoSlug={snapshot.repoSlug} />
 </ShopLayout>

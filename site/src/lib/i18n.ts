@@ -268,6 +268,12 @@ export interface ShopMessages {
     pageDesc: string;
     heading: string;
     lead: string;
+    zeroCloneHeading: string;
+    zeroCloneDesc: string;
+    downloadCliBtn: string;
+    downloadShaBtn: string;
+    cliVerifyLabel: string;
+    sparseCloneSummary: string;
     stepsHeading: string;
     step1Title: string;
     step1Desc: string;
@@ -291,6 +297,12 @@ export interface ShopMessages {
     checkSignature: string;
     checkPolicy: string;
     sigSkippedForYankNote: string;
+    submitPanelTitle: string;
+    submitPanelDesc: string;
+    submitPanelWarnCrypto: string;
+    copyCanonicalBtn: string;
+    openGithubNewBtn: string;
+    submitCliCmdLabel: string;
   };
   revocationReasons: Record<'malware' | 'vulnerability' | 'key-compromise' | 'integrity', string>;
   footer: {
@@ -547,16 +559,22 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
     },
     publish: {
       pageTitle: '发布指南与离线提案校验 · Weftale 扩展商店',
-      pageDesc: '查看从 Weftale Author 工坊导出到 Pull Request 的发布流程，并在纯本地浏览器中核验 proposal.json 签名。',
+      pageDesc: '查看从 Weftale Author 工坊导出到 Pull Request 的免克隆发布流程，并在纯本地浏览器中核验 proposal.json 签名。',
       heading: '发布扩展与离线本地校验器',
-      lead: '使用统一 weftale-shop CLI 生成带后量子签名的发布提单，提交 PR 前可在下方纯本地检查签名、预算与分类（零网络上传）。',
-      stepsHeading: '三步发布流程',
+      lead: '无需克隆仓库，直接下载单文件 weftale-shop.mjs 生成、签名并直传 PR；提交前可在下方纯本地检查签名、预算与分类（零网络上传）。',
+      zeroCloneHeading: '免克隆独立 CLI（无需下载全部扩展历史）',
+      zeroCloneDesc: '跳过仓库克隆与他人历史提单目录，下载单文件后量子签名工具即可在任意工作目录生成、检查并直传 GitHub Pull Request。',
+      downloadCliBtn: '下载 weftale-shop.mjs',
+      downloadShaBtn: '下载 .sha256 校验文件',
+      cliVerifyLabel: '终端一键下载并校验 SHA-256',
+      sparseCloneSummary: '维护者 / 贡献者如需克隆完整仓库源码（跳过全部提单与所有权目录）',
+      stepsHeading: '免克隆三步发布流程',
       step1Title: '1. 导出与包检',
-      step1Desc: '从 Author 工坊导出扩展归档 ZIP 后，本地运行 weftale-shop inspect-zip 核对四档结构、路径隔离与体量预算。',
+      step1Desc: '从 Author 工坊导出扩展归档 ZIP 后，本地运行独立 weftale-shop.mjs inspect-zip 核对四档结构、路径隔离与体量预算。',
       step2Title: '2. 生成签发提单',
-      step2Desc: '运行 weftale-shop propose 绑定源代码仓库、完整 Commit 与开发者 ML-DSA-65 私钥，生成规范提单 JSON。',
-      step3Title: '3. 提交 Pull Request',
-      step3Desc: '将提单写入 submissions/<namespace>/<id>-<version>.json 发起 PR；自动检查通过后经人工/维护者评审合入。',
+      step2Desc: '运行 weftale-shop.mjs propose 绑定源代码仓库、完整 Commit 与开发者 ML-DSA-65 私钥，生成规范提单 JSON。',
+      step3Title: '3. 免克隆直提 Pull Request',
+      step3Desc: '运行 weftale-shop.mjs submit ./proposal.json 直接经 GitHub API 提交单文件并开 PR，或在下方校验后一键跳转网页建文件（首次提交须已登记 namespace 所有权）。',
       validatorHeading: '纯本地 proposal.json / 提单校验工具',
       validatorDesc: '所有检查均直接在您的浏览器内存与原生 WebCrypto 内执行，不会向任何服务器发送文件内容。',
       dropzoneHint: '将 submission.json 或 proposal.json 拖放到此处，或选择本地文件',
@@ -573,6 +591,12 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
       checkSignature: '开发者 ML-DSA-65 签名核验',
       checkPolicy: '准入分类、大小与保留命名空间策略',
       sigSkippedForYankNote: '撤架提单仅当浏览器原生支持 ML-DSA-65 时验签；若需验证密钥所有权仍须通过 CI owner 对照。',
+      submitPanelTitle: '免克隆直提 Pull Request',
+      submitPanelDesc: '规范 JCS 文本已就绪：点击复制标准正文贴入 GitHub 网页编辑器（切勿保留末尾多余空行），或复制下方独立 CLI 提交命令。',
+      submitPanelWarnCrypto: '注意：当前浏览器不支持原生 ML-DSA-65 验签（仅完成了 JSON、结构与策略校验）。CI 会在 PR 中执行后量子验签。',
+      copyCanonicalBtn: '复制规范 JCS JSON',
+      openGithubNewBtn: '前往 GitHub 新建文件并开 PR',
+      submitCliCmdLabel: '或使用独立 CLI 直接发起 API PR（无需 git clone）',
     },
     revocationReasons: {
       malware: '恶意代码 (malware)',
@@ -832,16 +856,22 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
     },
     publish: {
       pageTitle: 'Publish & Offline Validator · Weftale Extension Shop',
-      pageDesc: 'Export your extension from Weftale Author, sign a proposal with weftale-shop, and validate it locally in your browser before opening a PR.',
+      pageDesc: 'Export your extension from Weftale Author, sign a proposal with the zero-clone standalone CLI, and open a PR without cloning.',
       heading: 'Publish Guide & Offline Proposal Validator',
-      lead: 'Sign submissions locally with your ML-DSA-65 developer key, then run a 100% client-side validation check before pushing a GitHub Pull Request.',
-      stepsHeading: 'Three-Step Publishing Workflow',
+      lead: 'Download the standalone weftale-shop.mjs tool to inspect, sign, and submit a PR without cloning repo history, or validate locally below.',
+      zeroCloneHeading: 'Zero-Clone Standalone CLI (Skip Extension History)',
+      zeroCloneDesc: 'Avoid cloning historical submissions. Download the standalone post-quantum CLI to prepare, sign, and open a submission PR from any directory.',
+      downloadCliBtn: 'Download weftale-shop.mjs',
+      downloadShaBtn: 'Download .sha256 Checksum',
+      cliVerifyLabel: 'Download & verify SHA-256 in terminal',
+      sparseCloneSummary: 'For maintainers & contributors needing repo source (skipping submissions & owners)',
+      stepsHeading: 'Three-Step Zero-Clone Workflow',
       step1Title: '1. Inspect Archive Locally',
-      step1Desc: 'Export your ZIP from Weftale Author and run weftale-shop inspect-zip to verify 4-tier layout, path isolation, and budget limits.',
+      step1Desc: 'Export your ZIP from Weftale Author and run standalone weftale-shop.mjs inspect-zip to check 4-tier layout and budget limits.',
       step2Title: '2. Sign Proposal JSON',
-      step2Desc: 'Run weftale-shop propose to bind repository, full Git commit, and publisher ML-DSA-65 signature into a canonical submission.',
-      step3Title: '3. Submit Pull Request',
-      step3Desc: 'Add your file under submissions/<namespace>/<id>-<version>.json and open a PR; automated checks validate before maintainer review.',
+      step2Desc: 'Run weftale-shop.mjs propose to bind repository, full Git commit, and publisher ML-DSA-65 signature into a canonical submission.',
+      step3Title: '3. Submit Pull Request (Zero Clone)',
+      step3Desc: 'Run weftale-shop.mjs submit ./proposal.json to open a single-file PR via GitHub API, or validate below and jump directly to GitHub Web New File.',
       validatorHeading: '100% Local Proposal & Submission Validator',
       validatorDesc: 'All validation executes inside your browser using native WebCrypto and src/protocol/index.mjs — zero files leave your machine.',
       dropzoneHint: 'Drop a submission.json or proposal.json file here, or pick a local file',
@@ -858,6 +888,12 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
       checkSignature: 'Publisher ML-DSA-65 Signature',
       checkPolicy: 'Admission Category, Sizes & Reserved Namespace Policy',
       sigSkippedForYankNote: 'Publisher signature is checked if WebCrypto ML-DSA-65 is supported; CI still verifies namespace owner key binding.',
+      submitPanelTitle: 'Zero-Clone Pull Request Submission',
+      submitPanelDesc: 'Canonical JCS JSON is ready. Copy it into GitHub Web Editor (do not leave an extra trailing newline), or run the standalone CLI command below.',
+      submitPanelWarnCrypto: 'Note: Native WebCrypto ML-DSA-65 is unavailable in this browser (JSON, schema, and policy passed). CI will verify signatures on PR.',
+      copyCanonicalBtn: 'Copy Canonical JCS JSON',
+      openGithubNewBtn: 'Create File & Open PR on GitHub',
+      submitCliCmdLabel: 'Or open a PR directly via standalone CLI (zero git clone)',
     },
     revocationReasons: {
       malware: 'Malware',

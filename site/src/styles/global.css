@@ -1766,6 +1766,8 @@ html.dark .pkg-icon {
   border-radius: var(--radius-lg);
   border: 1px solid var(--border-strong);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 6px;
   font-size: 0.875rem;
 }
@@ -1969,6 +1971,14 @@ html.dark .pkg-icon {
 }
 
 /* Publish Dropzone & Steps */
+.publish-cli-card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 24px;
+  min-width: 0;
+}
+
 .steps-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
@@ -1980,6 +1990,30 @@ html.dark .pkg-icon {
   display: flex;
   flex-direction: column;
   gap: 10px;
+  min-width: 0;
+}
+
+.publish-submit-panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  min-width: 0;
+  border-color: var(--success-fg);
+}
+
+.publish-submit-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  min-width: 0;
+}
+
+.publish-submit-head .mono {
+  overflow-wrap: anywhere;
+  font-size: 0.8125rem;
+  color: var(--accent-fg);
 }
 
 .dropzone {
@@ -2009,6 +2043,8 @@ html.dark .pkg-icon {
   list-style: none;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 8px;
 }
 
@@ -2018,7 +2054,15 @@ html.dark .pkg-icon {
   border: 1px solid var(--border-default);
   background: var(--canvas-subtle);
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
   gap: 4px;
+}
+
+.diag-item .mono {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
 }
 
 /* Footer */

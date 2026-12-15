@@ -22,6 +22,7 @@
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "check": "node scripts/registry-check.mjs",
-    "shop": "node src/cli/weftale-shop.mjs"
+    "shop": "node src/cli/weftale-shop.mjs",
+    "build:cli": "node tools/site/build-cli.mjs"
   }
 }

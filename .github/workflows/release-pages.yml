@@ -6,8 +6,10 @@ on:
       - 'submissions/**'
       - 'policy/**'
       - 'trust/**'
+      - 'src/**'
       - 'site/**'
       - 'tools/pipeline/**'
+      - 'tools/site/**'
   workflow_dispatch:
 
 permissions: {}

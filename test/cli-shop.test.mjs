@@ -1,14 +1,21 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { canonicalize } from '../src/protocol/json.mjs';
-import { loadPrivateKey, publicKeyDescriptor, sha256Digest, signPackManifest } from '../src/cli/crypto.mjs';
+import { loadPrivateKey, publicKeyDescriptor, sha256Digest, signPackManifest, signRegistryBody } from '../src/cli/crypto.mjs';
+import {
+  SUBMISSION_PATH_RE, buildGitHubWebNewFileUrl, deriveSubmissionTarget,
+} from '../src/cli/submission-path.mjs';
+import { resolveGitHubToken, submitSubmission } from '../src/cli/submit.mjs';
 import { writeZip } from '../src/cli/zip.mjs';
+import { buildCliBundle } from '../tools/site/build-cli.mjs';
 
 const execFileAsync = promisify(execFile);
 const REPO_ROOT = resolve(fileURLToPath(new URL('..', import.meta.url)));
@@ -213,6 +220,345 @@ describe('weftale-shop 统一 CLI', () => {
         '--allow-node-pq',
       ])).stdout);
       assert.equal(verifyRot.transition, 'rotation');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('deriveSubmissionTarget 与 buildGitHubWebNewFileUrl 兼容常规、预发行截断与 yank 规则', () => {
+    const pubUpper = {
+      action: 'publish',
+      proposal: { signed: { id: 'paper.alpha-ui', version: '1.2.0-RC.1' } },
+    };
+    const resUpper = deriveSubmissionTarget(pubUpper, { hashHex: '0123456789abcdef' });
+    assert.equal(resUpper.namespace, 'paper');
+    assert.equal(resUpper.requestId, 'paper.alpha-ui-1.2.0-rc.1');
+    assert.equal(resUpper.targetPath, 'submissions/paper/paper.alpha-ui-1.2.0-rc.1.json');
+    assert.match(resUpper.targetPath, SUBMISSION_PATH_RE);
+
+    const url = buildGitHubWebNewFileUrl('CyberNova2333/weftale-extension-shop', resUpper.targetPath);
+    assert.equal(
+      url,
+      'https://github.com/CyberNova2333/weftale-extension-shop/new/main?filename=submissions%2Fpaper%2Fpaper.alpha-ui-1.2.0-rc.1.json',
+    );
+    assert.ok(!url.includes('value='));
+
+    const longId = `paper.${'very-long-segment-'.repeat(8)}end`;
+    const resLong = deriveSubmissionTarget(
+      { action: 'publish', proposal: { signed: { id: longId, version: '2.0.0-alpha.12345' } } },
+      { hashHex: 'abcdef0123456789' },
+    );
+    assert.ok(resLong.requestId.length <= 128);
+    assert.ok(resLong.requestId.endsWith('-abcdef01'));
+    assert.match(resLong.targetPath, SUBMISSION_PATH_RE);
+
+    const resYank = deriveSubmissionTarget(
+      { action: 'yank', request: { signed: { id: 'paper.alpha-ui', versions: ['1.0.0', '1.0.1'] } } },
+      { hashHex: 'fedcba9876543210' },
+    );
+    assert.equal(resYank.requestId, 'yank-paper.alpha-ui-fedcba987654');
+    assert.match(resYank.targetPath, SUBMISSION_PATH_RE);
+
+    assert.throws(() => deriveSubmissionTarget({ signed: { type: 'manifest' } }), err => err.code === 'INVALID_SUBMISSION');
+    assert.throws(() => buildGitHubWebNewFileUrl('bad slug', resUpper.targetPath), err => err.code === 'CLI_USAGE');
+    assert.throws(() => buildGitHubWebNewFileUrl('CyberNova2333/weftale-extension-shop', 'submissions/paper/../x.json'), err => err.code === 'SUBMISSION_PATH_INVALID');
+  });
+
+  it('submitSubmission 覆盖 dry-run、Fork API 开 PR、同仓直接开 PR、并发重试、防覆盖、缺失凭据与篡改拒绝', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'weftale-submit-'));
+    try {
+      const keyPath = join(tmp, 'dev.pem');
+      const pubOut = JSON.parse((await runCli(['keygen', '--out', keyPath])).stdout);
+      const priv = loadPrivateKey(keyPath);
+      const codeBytes = Buffer.from('export const ok = true;\n', 'utf8');
+      const packObj = {
+        format: 1, id: 'paper.zero-clone', version: '1.0.0', name: 'Zero Clone Demo', publisher: 'Workshop',
+        kind: 'plugin', entry: 'code/main.mjs', persistence: 'none',
+        targets: ['stage@1'], caps: [], budget: { archiveBytes: 1024 * 1024 },
+        registers: [{ slot: 'stage:fx@1', name: 'paper.fx' }],
+        writes: { hooks: [], intercepts: [], isolateProvides: [], invokes: [] },
+        files: { 'code/main.mjs': sha256Digest(codeBytes) },
+      };
+      const zipPath = join(tmp, 'pack.zip');
+      await writeFile(zipPath, writeZip({
+        'pack.json': Buffer.from(canonicalize(packObj), 'utf8'),
+        'signature.json': Buffer.from(canonicalize(signPackManifest(packObj, priv)), 'utf8'),
+        'code/main.mjs': codeBytes,
+      }));
+      const subPath = join(tmp, 'sub.json');
+      await runCli([
+        'propose', zipPath,
+        '--key', keyPath,
+        '--publisher-name', 'Workshop',
+        '--category', 'command',
+        '--license', 'MIT',
+        '--host-range', '>=0.1.0 <1.0.0',
+        '--environments', 'browser,desktop',
+        '--repo', 'https://github.com/example/zero-clone',
+        '--commit', 'b'.repeat(40),
+        '--prebuilt-url', 'https://github.com/example/zero-clone/releases/download/v1.0.0/pack.zip',
+        '--out', subPath,
+      ]);
+      const subBytes = await readFile(subPath);
+      const subObj = JSON.parse(subBytes.toString('utf8'));
+      const canonText = canonicalize(subObj);
+
+      // 1. CLI --dry-run (without GH_TOKEN / gh)
+      const dryOut = JSON.parse((await runCli(['submit', subPath, '--dry-run'], { GH_TOKEN: '', GITHUB_TOKEN: '', PATH: '/nonexistent' })).stdout);
+      assert.equal(dryOut.ok, true);
+      assert.equal(dryOut.dryRun, true);
+      assert.equal(dryOut.targetPath, 'submissions/paper/paper.zero-clone-1.0.0.json');
+      assert.equal(dryOut.action, 'publish');
+
+      // Reject bare proposal
+      const barePath = join(tmp, 'bare-proposal.json');
+      await writeFile(barePath, canonicalize(subObj.proposal), 'utf8');
+      await assert.rejects(() => runCli(['submit', barePath, '--dry-run']), err => /INVALID_SUBMISSION/.test(err.stderr));
+
+      // Missing auth error test & verify token helper rejects empty
+      assert.throws(() => resolveGitHubToken({ env: {}, execFileSyncImpl: () => { throw new Error('missing'); } }), err => err.code === 'AUTH_REQUIRED');
+
+      // 2. Full mock Fork PR workflow (including polling + merge-upstream + branch 422 retry + exact canonical JCS content check)
+      const calls = [];
+      let pollCount = 0;
+      let refCreateCount = 0;
+      const ownerJsonB64 = Buffer.from(JSON.stringify({
+        schema: 1,
+        namespace: 'paper',
+        owners: [{ githubId: 4242, githubLogin: 'dev-user', keys: [pubOut.publicKey] }],
+        transfers: [],
+      }), 'utf8').toString('base64');
+
+      const mockJson = (status, data) => new Response(JSON.stringify(data), {
+        status,
+        headers: { 'Content-Type': 'application/json' },
+      });
+
+      const forkFetch = async (url, init = {}) => {
+        const u = new URL(url);
+        const key = `${init.method ?? 'GET'} ${u.pathname}`;
+        const body = init.body ? JSON.parse(init.body) : undefined;
+        calls.push({ key, body, redirect: init.redirect });
+        if (key === 'GET /user') return mockJson(200, { id: 4242, login: 'dev-user' });
+        if (key === 'GET /repos/CyberNova2333/weftale-extension-shop') return mockJson(200, { full_name: 'CyberNova2333/weftale-extension-shop' });
+        if (key === 'GET /repos/CyberNova2333/weftale-extension-shop/contents/submissions/paper/paper.zero-clone-1.0.0.json') return mockJson(404, { message: 'Not Found' });
+        if (key === 'GET /repos/CyberNova2333/weftale-extension-shop/contents/policy/owners/paper.json') return mockJson(200, { content: ownerJsonB64 });
+        if (key === 'GET /repos/dev-user/weftale-extension-shop') return mockJson(404, { message: 'Not Found' });
+        if (key === 'POST /repos/CyberNova2333/weftale-extension-shop/forks') return mockJson(202, { name: 'weftale-extension-shop' });
+        if (key === 'GET /repos/dev-user/weftale-extension-shop/git/ref/heads/main') {
+          pollCount++;
+          if (pollCount === 1) return mockJson(409, { message: 'Git Repository is empty.' });
+          return mockJson(200, { object: { sha: 'c'.repeat(40) } });
+        }
+        if (key === 'POST /repos/dev-user/weftale-extension-shop/merge-upstream') return mockJson(200, { message: 'Merged' });
+        if (key === 'POST /repos/dev-user/weftale-extension-shop/git/refs') {
+          refCreateCount++;
+          if (refCreateCount === 1) return mockJson(422, { message: 'Reference already exists' });
+          return mockJson(201, { ref: body.ref });
+        }
+        if (key === 'PUT /repos/dev-user/weftale-extension-shop/contents/submissions/paper/paper.zero-clone-1.0.0.json') {
+          const uploaded = Buffer.from(body.content, 'base64').toString('utf8');
+          assert.equal(uploaded, canonText);
+          assert.ok(!uploaded.endsWith('\n'));
+          return mockJson(201, { content: { path: 'submissions/paper/paper.zero-clone-1.0.0.json' } });
+        }
+        if (key === 'POST /repos/CyberNova2333/weftale-extension-shop/pulls') {
+          assert.ok(body.head.startsWith('dev-user:'));
+          return mockJson(201, { number: 77, html_url: 'https://github.com/CyberNova2333/weftale-extension-shop/pull/77' });
+        }
+        throw new Error(`Unexpected mock call: ${key}`);
+      };
+
+      const resFork = await submitSubmission({
+        submissionBytes: subBytes,
+        token: 'ghp_secret_must_never_leak',
+        fetchImpl: forkFetch,
+        sleepImpl: async () => {},
+      });
+      assert.equal(resFork.ok, true);
+      assert.equal(resFork.usedFork, true);
+      assert.equal(resFork.prNumber, 77);
+      assert.equal(resFork.ownerCheck.actorMatched, true);
+      assert.equal(resFork.ownerCheck.keyMatched, true);
+      assert.ok(calls.every(c => c.redirect === 'error'));
+      assert.ok(!JSON.stringify(resFork).includes('ghp_secret_must_never_leak'));
+
+      // 3. Direct same-repo PR when actor owns upstream or direct: true
+      const directFetch = async (url, init = {}) => {
+        const u = new URL(url);
+        const key = `${init.method ?? 'GET'} ${u.pathname}`;
+        const body = init.body ? JSON.parse(init.body) : undefined;
+        if (key === 'GET /user') return mockJson(200, { id: 1, login: 'CyberNova2333' });
+        if (key === 'GET /repos/CyberNova2333/weftale-extension-shop') return mockJson(200, { full_name: 'CyberNova2333/weftale-extension-shop' });
+        if (key === 'GET /repos/CyberNova2333/weftale-extension-shop/contents/submissions/paper/paper.zero-clone-1.0.0.json') return mockJson(404, {});
+        if (key === 'GET /repos/CyberNova2333/weftale-extension-shop/contents/policy/owners/paper.json') return mockJson(404, {});
+        if (key === 'GET /repos/CyberNova2333/weftale-extension-shop/git/ref/heads/main') return mockJson(200, { object: { sha: 'd'.repeat(40) } });
+        if (key === 'POST /repos/CyberNova2333/weftale-extension-shop/git/refs') return mockJson(201, { ref: body.ref });
+        if (key === 'PUT /repos/CyberNova2333/weftale-extension-shop/contents/submissions/paper/paper.zero-clone-1.0.0.json') return mockJson(201, {});
+        if (key === 'POST /repos/CyberNova2333/weftale-extension-shop/pulls') {
+          assert.ok(!body.head.includes(':'));
+          return mockJson(201, { number: 78, html_url: 'https://github.com/CyberNova2333/weftale-extension-shop/pull/78' });
+        }
+        throw new Error(`Unexpected direct mock call: ${key}`);
+      };
+      const resDirect = await submitSubmission({
+        submissionBytes: subBytes,
+        token: 'ghp_direct',
+        fetchImpl: directFetch,
+      });
+      assert.equal(resDirect.usedFork, false);
+      assert.equal(resDirect.prNumber, 78);
+
+      // 4. Reject overwriting existing submission
+      await assert.rejects(
+        () => submitSubmission({
+          submissionBytes: subBytes,
+          token: 'ghp_exists',
+          fetchImpl: async url => {
+            const p = new URL(url).pathname;
+            if (p === '/user') return mockJson(200, { id: 4242, login: 'dev-user' });
+            if (p === '/repos/CyberNova2333/weftale-extension-shop') return mockJson(200, {});
+            if (p.endsWith('paper.zero-clone-1.0.0.json')) return mockJson(200, { sha: 'abc' });
+            throw new Error(`Should have aborted before ${p}`);
+          },
+        }),
+        err => err.code === 'SUBMISSION_EXISTS',
+      );
+
+      // 5. Reject tampered publish signature BEFORE network calls
+      const badSub = structuredClone(subObj);
+      badSub.proposal.signed.summary = 'tampered';
+      let netCalled = false;
+      await assert.rejects(
+        () => submitSubmission({
+          submissionBytes: JSON.stringify(badSub),
+          token: 'ghp_bad',
+          fetchImpl: async () => { netCalled = true; throw new Error('Should not reach network'); },
+        }),
+        err => err.code === 'SIGNATURE_INVALID',
+      );
+      assert.equal(netCalled, false);
+
+      // 6. Reject yank with mismatched signature against registered owner key
+      const yankBody = { schema: 1, registry: 'weftale.official', type: 'yank', id: 'paper.zero-clone', versions: ['1.0.0'], reason: 'superseded' };
+      const yankSub = { action: 'yank', request: { signed: yankBody, signatures: [signRegistryBody(yankBody, 'publisher', priv)] } };
+      yankSub.request.signed.reason = 'vulnerability';
+      await assert.rejects(
+        () => submitSubmission({
+          submissionBytes: JSON.stringify(yankSub),
+          token: 'ghp_yank',
+          fetchImpl: async url => {
+            const p = new URL(url).pathname;
+            if (p === '/user') return mockJson(200, { id: 4242, login: 'dev-user' });
+            if (p === '/repos/CyberNova2333/weftale-extension-shop') return mockJson(200, {});
+            if (p.endsWith('.json') && p.includes('submissions/')) return mockJson(404, {});
+            if (p.endsWith('/policy/owners/paper.json')) return mockJson(200, { content: ownerJsonB64 });
+            throw new Error(`Should have stopped at signature verification before ${p}`);
+          },
+        }),
+        err => err.code === 'SIGNATURE_INVALID',
+      );
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('脱离本仓库运行时 keygen 放行仓库外路径且守卫任意外部 Git 仓库', async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'weftale-detached-cli-'));
+    try {
+      const detachedSrc = join(tmp, 'detached-app');
+      await cp(resolve(REPO_ROOT, 'src'), join(detachedSrc, 'src'), { recursive: true });
+      const detachedCli = join(detachedSrc, 'src', 'cli', 'weftale-shop.mjs');
+      const runDetached = (args, cwd = tmp) => execFileAsync(process.execPath, [detachedCli, ...args], { cwd });
+
+      const devKeyPath = join(tmp, 'outside-keys', 'dev.pem');
+      const keyRes = JSON.parse((await runDetached(['keygen', '--out', devKeyPath])).stdout);
+      assert.equal(keyRes.ok, true);
+
+      const fakeRepo = join(tmp, 'other-repo');
+      await mkdir(join(fakeRepo, '.git'), { recursive: true });
+      await assert.rejects(
+        () => runDetached(['keygen', '--out', join(fakeRepo, 'secrets', 'bad.pem')]),
+        err => /PRIVATE_KEY_PATH/.test(err.stderr),
+      );
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  const hasSiteDeps = existsSync(resolve(REPO_ROOT, 'site/node_modules/astro/package.json'));
+
+  it('单文件打包后的 weftale-shop.mjs 可在隔离目录独立执行且 keygen 正确守卫外部 Git 仓库', { skip: !hasSiteDeps }, async () => {
+    const tmp = await mkdtemp(join(tmpdir(), 'weftale-bundled-cli-'));
+    try {
+      const cliDir = join(tmp, 'dist-cli');
+      const built = await buildCliBundle({ outDir: cliDir });
+      const bundleText = await readFile(built.outPath, 'utf8');
+      assert.ok(bundleText.startsWith('#!/usr/bin/env node\n'));
+      assert.ok(!bundleText.slice('#!/usr/bin/env node\n'.length).trimStart().startsWith('#!'));
+
+      const shaFile = await readFile(built.sha256Path, 'utf8');
+      const actualHex = createHash('sha256').update(Buffer.from(bundleText, 'utf8')).digest('hex');
+      assert.equal(shaFile, `${actualHex}  weftale-shop.mjs\n`);
+
+      const runBundled = (args, cwd = tmp) => execFileAsync(process.execPath, [built.outPath, ...args], { cwd });
+
+      const helpOut = await runBundled(['--help']);
+      assert.match(helpOut.stdout, /submit/);
+
+      const selfOut = await runBundled(['verify', '--self-test']);
+      assert.equal(JSON.parse(selfOut.stdout).ok, true);
+
+      // Outside any git repository -> succeeds!
+      const devKeyPath = join(tmp, 'outside-keys', 'dev.pem');
+      const keyRes = JSON.parse((await runBundled(['keygen', '--out', devKeyPath])).stdout);
+      assert.equal(keyRes.ok, true);
+
+      // Inside a git repository -> blocked!
+      const fakeRepo = join(tmp, 'other-repo');
+      await mkdir(join(fakeRepo, '.git'), { recursive: true });
+      await assert.rejects(
+        () => runBundled(['keygen', '--out', join(fakeRepo, 'secrets', 'bad.pem')]),
+        err => /PRIVATE_KEY_PATH/.test(err.stderr),
+      );
+
+      // Standalone propose + submit --dry-run
+      const priv = loadPrivateKey(devKeyPath);
+      const codeBytes = Buffer.from('export const standalone = 1;\n', 'utf8');
+      const packObj = {
+        format: 1, id: 'paper.standalone', version: '1.0.0', name: 'Standalone Test', publisher: 'Workshop',
+        kind: 'plugin', entry: 'code/main.mjs', persistence: 'none',
+        targets: ['stage@1'], caps: [], budget: { archiveBytes: 1024 * 1024 },
+        registers: [{ slot: 'stage:fx@1', name: 'paper.solo' }],
+        writes: { hooks: [], intercepts: [], isolateProvides: [], invokes: [] },
+        files: { 'code/main.mjs': sha256Digest(codeBytes) },
+      };
+      const zipPath = join(tmp, 'solo.zip');
+      await writeFile(zipPath, writeZip({
+        'pack.json': Buffer.from(canonicalize(packObj), 'utf8'),
+        'signature.json': Buffer.from(canonicalize(signPackManifest(packObj, priv)), 'utf8'),
+        'code/main.mjs': codeBytes,
+      }));
+      const outJson = join(tmp, 'solo-sub.json');
+      const prop = JSON.parse((await runBundled([
+        'propose', zipPath,
+        '--key', devKeyPath,
+        '--publisher-name', 'Workshop',
+        '--category', 'command',
+        '--license', 'MIT',
+        '--host-range', '>=0.1.0 <1.0.0',
+        '--environments', 'browser,desktop',
+        '--repo', 'https://github.com/example/solo',
+        '--commit', 'e'.repeat(40),
+        '--prebuilt-url', 'https://github.com/example/solo/releases/download/v1.0.0/solo.zip',
+        '--out', outJson,
+      ])).stdout);
+      assert.equal(prop.suggestedPath, 'submissions/paper/paper.standalone-1.0.0.json');
+
+      const dry = JSON.parse((await runBundled(['submit', outJson, '--dry-run'])).stdout);
+      assert.equal(dry.ok, true);
+      assert.equal(dry.dryRun, true);
+      assert.equal(dry.targetPath, 'submissions/paper/paper.standalone-1.0.0.json');
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }

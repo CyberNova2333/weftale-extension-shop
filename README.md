@@ -53,14 +53,37 @@ flowchart LR
 
 ## 快速开始
 
-核心协议、CLI 与单元测试基于 **Node.js `>=26.14.0`**，无需安装任何第三方 npm 依赖；静态前端子包位于 [`site/`](site/)，使用 **pnpm `12.x`** 与 **Astro `7.4.14`**。
+### 扩展开发者：免克隆下载单文件 CLI 并提交 PR（推荐）
+
+无需克隆本仓库与历史提单目录，直接下载独立发布的零依赖 [`weftale-shop.mjs`](https://shop.weftale.cbnv.me/cli/weftale-shop.mjs)（需 **Node.js `>=26.14.0`**）：
 
 ```sh
-# 1. 运行全量核心与流水线测试（167 项测试）及密码学自检
+curl -fsSLO https://shop.weftale.cbnv.me/cli/weftale-shop.mjs
+curl -fsSLO https://shop.weftale.cbnv.me/cli/weftale-shop.mjs.sha256
+sha256sum -c weftale-shop.mjs.sha256
+
+# 校验包体、签名并免克隆直接经 GitHub API 创建单文件 PR（需先 gh auth login 或设 GH_TOKEN）
+node ./weftale-shop.mjs inspect-zip ./my-pack.zip --environments browser,desktop
+node ./weftale-shop.mjs propose ./my-pack.zip --key ~/keys/pub.pem ... --out ./proposal.json
+node ./weftale-shop.mjs submit ./proposal.json
+```
+
+也可直接在 [发布与本地校验页](https://shop.weftale.cbnv.me/zh/publish/) 本地校验 `proposal.json`，通过后一键复制规范 JCS JSON 并跳转 GitHub 网页新建文件发起 PR。
+
+### 维护者与贡献者：完整仓库开发及稀疏浅克隆
+
+核心协议、CLI 与单元测试基于 **Node.js `>=26.14.0`**，无需安装任何第三方 npm 依赖；静态前端子包位于 [`site/`](site/)，使用 **pnpm `12.x`** 与 **Astro `7.4.14`**。如需克隆源码又想跳过全量提单历史，可使用稀疏浅克隆：
+
+```sh
+git clone --filter=blob:none --depth=1 --sparse https://github.com/CyberNova2333/weftale-extension-shop.git
+cd weftale-extension-shop
+git sparse-checkout set --no-cone '/*' '!/submissions/**' '!/policy/owners/**'
+
+# 1. 运行全量核心与流水线测试及密码学自检
 npm test
 npm run shop -- verify --self-test
 
-# 2. 构建并本地预览合成演示数据版双语扩展商店（不修改线上目录）
+# 2. 构建并本地预览合成演示数据版双语扩展商店（同时产出 dist/cli/weftale-shop.mjs）
 pnpm --dir site install --frozen-lockfile --ignore-scripts
 pnpm --dir site build:demo
 pnpm --dir site preview --host 127.0.0.1 --port 4321
@@ -70,7 +93,7 @@ pnpm --dir site preview --host 127.0.0.1 --port 4321
 
 | 目标场景 | 执行命令 | 说明与详细入口 |
 | :--- | :--- | :--- |
-| CLI 校验扩展 ZIP 与规范 JSON | `npm run shop -- --help` / `npm run check -- <file> --kind <kind>` | 支持 `--verify`、`keygen`、`root init`、`propose`、`yank` 等；见 [CLI 源码](src/cli/weftale-shop.mjs) |
+| CLI 校验、签名与免克隆提 PR | `npm run shop -- --help` / `npm run build:cli` | 支持 `keygen`、`inspect-zip`、`propose`、`yank`、`submit`、`verify` 与打包单文件 CLI；见 [CLI 源码](src/cli/weftale-shop.mjs) |
 | TypeScript 严格契约检查 | `tsc --ignoreConfig --strict --noEmit --target es2022 --lib es2023,dom --module nodenext --moduleResolution nodenext spec/contract-cases.ts spec/api-cases.mts spec/installer-cases.mts` | 验证协议导出、状态机与安装器类型正反例 |
 | 三引擎浏览器端到端实测 | `node scripts/run-site-browser-verify.mjs` / `run-site-firefox-verify.mjs` / `run-site-webkit-verify.mjs` | 覆盖 Chromium/Edge、Firefox WebDriver BiDi 与 WebKitWebDriver；见 [阶段 3 就绪报告](docs/phase3-shop-readiness-report.md) |
 | 全生命周期离线干跑预演 | `node scripts/run-release-dry-run.mjs` | 在隔离临时目录完整演练 `keygen` → `root init` → `propose` → 发布 → `fast-revoke` |
@@ -109,6 +132,10 @@ GitHub Pages 仅承载 Astro 静态页面与内容寻址的 `/v1/` JSON 元数�
 ### 提交到商店的扩展插件会自动变成 AGPLv3 吗？
 
 不会。本仓库的 AGPLv3 许可仅约束商店项目自身源码，不会覆盖通过 `ext-<id>-release` 发布的第三方或个人扩展包，各插件仍依其清单与包内声明的协议授权分发。
+
+### 扩展开发者提单需要先完整 `git clone` 本仓库吗？
+
+不需要。开发者可直接从 Pages 下载单文件 [`weftale-shop.mjs`](https://shop.weftale.cbnv.me/cli/weftale-shop.mjs) 配合 `weftale-shop submit` 通过 GitHub API 单文件发起 PR，或在 `/zh/publish/` 校验页一键生成网页建文件链接；贡献代码时也可用 `git clone --filter=blob:none --depth=1 --sparse` 跳过历史提单目录。
 
 ## 阅读路径
 

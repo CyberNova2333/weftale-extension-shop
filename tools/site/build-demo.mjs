@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { cpSync, existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { buildCliBundle } from './build-cli.mjs';
 import { generateDemoV1Tree } from './generate-demo-v1.mjs';
 
 const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
@@ -28,9 +29,10 @@ async function main() {
     rmSync(targetV1, { recursive: true, force: true });
   }
   cpSync(res.v1Dir, targetV1, { recursive: true });
+  const cliOut = await buildCliBundle({ outDir: join(DIST_DIR, 'cli') });
   writeFileSync(join(DIST_DIR, '.nojekyll'), '', 'utf8');
   writeFileSync(join(DIST_DIR, 'CNAME'), 'shop.weftale.cbnv.me\n', 'utf8');
-  process.stdout.write(`Built demo Astro site into ${DIST_DIR} (catalog #${res.nextLedger.catalogSequence}, revocation #${res.nextLedger.revocationSequence})\n`);
+  process.stdout.write(`Built demo Astro site into ${DIST_DIR} (catalog #${res.nextLedger.catalogSequence}, revocation #${res.nextLedger.revocationSequence}, cli ${cliOut.bytes} bytes)\n`);
 }
 
 main().catch(err => {

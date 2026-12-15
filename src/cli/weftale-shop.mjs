@@ -4,9 +4,9 @@
  * 默认提供安全的后量子默认配置（ML-DSA-65 日常 / SLH-DSA-SHA2-192s 离线根）；
  * 严禁使用 RSA、ECC 或静默降级，所有输出均经协议校验与规范 JCS 序列化。
  */
-import { constants } from 'node:fs';
+import { constants, existsSync } from 'node:fs';
 import { open, readFile, writeFile } from 'node:fs/promises';
-import { resolve } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   DOCUMENT_KINDS, JSON_LIMITS, RegistryError,
@@ -17,12 +17,12 @@ import {
 import { fail } from '../protocol/errors.mjs';
 import { verifyRecoveryBaseline } from '../state/recovery.mjs';
 import {
-  generateKeyFile, loadPrivateKey, nodeVerifyFallback,
+  assertOutsideRepo, generateKeyFile, loadPrivateKey, nodeVerifyFallback,
   publicKeyDescriptor, runSelfTest, sha256Digest, signRegistryBody,
 } from './crypto.mjs';
 import { inspectWeftaleZip } from './pack-inspect.mjs';
-
-const REPO_ROOT = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+import { DEFAULT_SHOP_REPO, deriveSubmissionTarget } from './submission-path.mjs';
+import { submitSubmission } from './submit.mjs';
 
 const HELP = [
   '用法：weftale-shop <子命令> [选项]',
@@ -32,13 +32,52 @@ const HELP = [
   '  inspect-zip   解包取证 Weftale 扩展 ZIP，输出结构与单元摘要',
   '  propose       从已打包 ZIP 生成规范 JCS ReleaseProposal 提交单',
   '  yank          生成开发者签名的 YankRequest 撤架提交单',
+  '  submit        免克隆通过 GitHub API 上传单文件提单并发起 Pull Request',
   '  verify        校验规范 JSON 或执行 --self-test 标准向量与密码自检',
   '  root init     用离线 SLH-DSA 根密钥签发首版 Root v1',
   '  root rotate   连续换根（支持 --dry-run 演练与 --recovery-revocations）',
   '',
   '环境变量：',
   '  WEFTALE_SHOP_KEY_PASSPHRASE   用于加解密 PKCS#8 PEM 私钥文件的口令',
+  '  GH_TOKEN / GITHUB_TOKEN       submit 使用的 GitHub 令牌（未设时自动读取 gh auth login）',
 ].join('\n');
+
+function detectGitRoot(startDir) {
+  let current = resolve(startDir);
+  for (;;) {
+    if (existsSync(join(current, '.git'))) {
+      return current;
+    }
+    const parent = dirname(current);
+    if (parent === current) return undefined;
+    current = parent;
+  }
+}
+
+function detectSourceRepoRoot() {
+  const candidate = resolve(fileURLToPath(new URL('../..', import.meta.url)));
+  if (
+    existsSync(join(candidate, 'src', 'cli', 'weftale-shop.mjs')) &&
+    existsSync(join(candidate, 'package.json'))
+  ) {
+    return candidate;
+  }
+  return undefined;
+}
+
+function enforceOutsideGitOrSourceRepo(outPath, allowInsideRepo) {
+  if (allowInsideRepo) return undefined;
+  const resolved = resolve(outPath);
+  const gitRoot = detectGitRoot(dirname(resolved));
+  if (gitRoot) {
+    assertOutsideRepo(resolved, gitRoot);
+  }
+  const sourceRoot = detectSourceRepoRoot();
+  if (sourceRoot) {
+    assertOutsideRepo(resolved, sourceRoot);
+  }
+  return gitRoot ?? sourceRoot;
+}
 
 function utcIso(ms) {
   return new Date(ms).toISOString().replace(/\.\d{3}Z$/, 'Z');
@@ -151,12 +190,14 @@ async function cmdKeygen(args) {
   if (opts.root && opts.alg && opts.alg !== 'slh-dsa-sha2-192s') {
     fail('CLI_USAGE', '--root 仅可搭配 slh-dsa-sha2-192s');
   }
+  const allowInside = Boolean(opts['allow-inside-repo']);
+  const protectedRoot = opts.out ? enforceOutsideGitOrSourceRepo(opts.out, allowInside) : undefined;
   const result = generateKeyFile({
     algorithm,
     outPath: opts.out,
     passphrase: passphrase(),
-    repoRoot: opts['allow-inside-repo'] ? undefined : REPO_ROOT,
-    allowInsideRepo: Boolean(opts['allow-inside-repo']),
+    repoRoot: protectedRoot,
+    allowInsideRepo: allowInside,
   });
   return {
     ok: true,
@@ -253,12 +294,15 @@ async function cmdPropose(args) {
 
   const canonical = canonicalize(submission);
   const proposalSha256 = sha256Digest(Buffer.from(canonicalize(submission.proposal), 'utf8'));
+  const submissionSha256 = sha256Digest(Buffer.from(canonical, 'utf8'));
+  const suggestedPath = deriveSubmissionTarget(submission, { hashHex: submissionSha256.slice(7) }).targetPath;
   if (opts.out) {
     const outPath = resolve(opts.out);
     await writeFile(outPath, canonical, 'utf8');
     return {
       ok: true,
       outPath,
+      suggestedPath,
       id: body.id,
       version: body.version,
       zipSha256: body.artifact.sha256,
@@ -299,10 +343,33 @@ async function cmdYank(args) {
 
   if (opts.out) {
     const outPath = resolve(opts.out);
-    await writeFile(outPath, canonicalize(submission), 'utf8');
-    return { ok: true, outPath, id: body.id, versions: body.versions, publisherKeyId: pub.keyId };
+    const canonical = canonicalize(submission);
+    const submissionSha256 = sha256Digest(Buffer.from(canonical, 'utf8'));
+    const suggestedPath = deriveSubmissionTarget(submission, { hashHex: submissionSha256.slice(7) }).targetPath;
+    await writeFile(outPath, canonical, 'utf8');
+    return { ok: true, outPath, suggestedPath, id: body.id, versions: body.versions, publisherKeyId: pub.keyId };
   }
   return submission;
+}
+
+async function cmdSubmit(args) {
+  const opts = parseCliFlags(args, {
+    bools: ['--dry-run', '--direct'],
+    values: ['--repo', '--base', '--request-id', '--branch', '--title', '--api-base'],
+  });
+  if (opts._.length !== 1) fail('CLI_USAGE', 'submit 需要恰好一个提单 JSON 文件路径参数');
+  const submissionBytes = await readBoundedFile(opts._[0], JSON_LIMITS.maxBytes);
+  return submitSubmission({
+    submissionBytes,
+    repo: opts.repo ?? DEFAULT_SHOP_REPO,
+    base: opts.base ?? 'main',
+    requestId: opts['request-id'],
+    branch: opts.branch,
+    title: opts.title,
+    direct: Boolean(opts.direct),
+    dryRun: Boolean(opts['dry-run']),
+    apiBaseUrl: opts['api-base'],
+  });
 }
 
 function inferredKind(document) {
@@ -596,6 +663,7 @@ async function main() {
   else if (cmd === 'inspect-zip') result = await cmdInspectZip(rest);
   else if (cmd === 'propose') result = await cmdPropose(rest);
   else if (cmd === 'yank') result = await cmdYank(rest);
+  else if (cmd === 'submit') result = await cmdSubmit(rest);
   else if (cmd === 'verify') result = await cmdVerify(rest);
   else if (cmd === 'root') {
     const [sub, ...subRest] = rest;
@@ -605,7 +673,7 @@ async function main() {
   } else {
     fail('CLI_USAGE', `未知子命令：${cmd}`);
   }
-  const serialized = result && typeof result === 'object' && Object.hasOwn(result, 'action')
+  const serialized = result && typeof result === 'object' && !Object.hasOwn(result, 'ok') && Object.hasOwn(result, 'action')
     ? canonicalize(result)
     : JSON.stringify(result, null, 2);
   process.stdout.write(serialized + '\n');
