@@ -18,6 +18,7 @@ import { nodeVerifyFallback, requireAllowedAlgorithm, sha256Digest, signRegistry
 import {
   buildCatalogRelease, buildFastRevocation, readDistTree, verifyPreservationGate, writeDistTree,
 } from './catalog-builder.mjs';
+import { compareLedgerReleaseTags } from './release-naming.mjs';
 import { ensurePluginReleaseAndUploadAsset, uploadLedgerAssets } from './github-release.mjs';
 import { loadAdmissionPolicy, runPrCheck } from './pr-validate.mjs';
 
@@ -297,12 +298,120 @@ async function acceptLiveWatermarkDoc(bytes, acceptFn, opts, now) {
   }
 }
 
-async function fetchStateCmd(opts) {
+function parseNextLinkHeader(linkHeader) {
+  if (typeof linkHeader !== 'string' || !linkHeader) return null;
+  for (const part of linkHeader.split(',')) {
+    const match = /<([^>]+)>;\s*rel="next"/i.exec(part.trim());
+    if (match) return match[1];
+  }
+  return null;
+}
+
+export async function listAllReleases({
+  repoSlug,
+  token,
+  fetchImpl = globalThis.fetch,
+  apiBaseUrl = 'https://api.github.com',
+  perPage = 100,
+  maxPages = 100,
+}) {
+  if (!repoSlug || !token) fail('CONFIG_MISSING', '缺少仓库标识或 GitHub 令牌');
+  const headers = {
+    Authorization: `Bearer ${token}`,
+    Accept: 'application/vnd.github+json',
+    'X-GitHub-Api-Version': '2022-11-28',
+    'User-Agent': 'weftale-extension-shop-pipeline',
+  };
+  let nextUrl = `${apiBaseUrl}/repos/${repoSlug}/releases?per_page=${perPage}`;
+  const all = [];
+  let page = 0;
+  while (nextUrl) {
+    if (++page > maxPages) {
+      fail('GITHUB_API_ERROR', `分页抓取 GitHub Releases 超出上限 (${maxPages} 页)`);
+    }
+    const res = await fetchImpl(nextUrl, { headers });
+    if (!res.ok) {
+      fail('GITHUB_API_ERROR', `列举 GitHub Releases 失败 (${res.status})`);
+    }
+    const batch = await res.json();
+    if (!Array.isArray(batch)) {
+      fail('GITHUB_API_ERROR', 'GitHub Releases 返回结构无效');
+    }
+    all.push(...batch);
+    const linkHeader = typeof res.headers?.get === 'function' ? res.headers.get('link') : null;
+    const nextFromLink = parseNextLinkHeader(linkHeader);
+    if (nextFromLink) {
+      nextUrl = nextFromLink;
+    } else if (batch.length === perPage) {
+      const parsed = new URL(nextUrl);
+      parsed.searchParams.set('page', String(page + 1));
+      nextUrl = parsed.href;
+    } else {
+      nextUrl = null;
+    }
+  }
+  return all;
+}
+
+function parseLedgerManifestCoords(name) {
+  const m = /^ledger-manifest-(\d+)-(\d+)\.json$/.exec(name ?? '');
+  if (!m) return null;
+  return { catalogSequence: Number(m[1]), revocationSequence: Number(m[2]) };
+}
+
+export function selectLatestLedgerManifestAsset(ledgerRels) {
+  const sortedRels = [...(ledgerRels ?? [])]
+    .filter(r => /^ledger-\d{4}-\d{2}(?:-p\d+)?$/.test(r?.tag_name ?? ''))
+    .sort((a, b) => compareLedgerReleaseTags(b.tag_name, a.tag_name));
+  for (const rel of sortedRels) {
+    const manifests = (rel.assets ?? []).filter(a => /^ledger-manifest.*\.json$/.test(a.name));
+    if (manifests.length === 0) continue;
+    manifests.sort((a, b) => {
+      const ca = parseLedgerManifestCoords(a.name);
+      const cb = parseLedgerManifestCoords(b.name);
+      if (ca && cb) {
+        if (cb.catalogSequence !== ca.catalogSequence) return cb.catalogSequence - ca.catalogSequence;
+        if (cb.revocationSequence !== ca.revocationSequence) return cb.revocationSequence - ca.revocationSequence;
+      } else if (cb && !ca) {
+        return 1;
+      } else if (ca && !cb) {
+        return -1;
+      }
+      return String(a.created_at ?? '') < String(b.created_at ?? '') ? 1 : -1;
+    });
+    return manifests[0];
+  }
+  return null;
+}
+
+export async function loadRepoRevocationRules(repoRoot = REPO_ROOT) {
+  const revDir = resolve(repoRoot, 'security/revocations');
+  let entries;
+  try {
+    entries = await readdir(revDir);
+  } catch (err) {
+    if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return [];
+    throw err;
+  }
+  const rules = [];
+  for (const name of [...entries].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))) {
+    if (!name.endsWith('.json')) continue;
+    const raw = await readFile(join(revDir, name), 'utf8');
+    const parsed = parseStrictJSON(raw, { canonical: false });
+    if (Array.isArray(parsed)) rules.push(...parsed);
+    else if (parsed && typeof parsed === 'object') rules.push(parsed);
+  }
+  return rules;
+}
+
+export async function fetchStateCmd(opts) {
   const repoRoot = opts['repo-root'] ? resolve(opts['repo-root']) : REPO_ROOT;
   const workDir = resolve(opts['work-dir']);
   const baseUrl = opts['base-url'];
   const repoSlug = opts.repo ?? process.env.GITHUB_REPOSITORY;
   const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
+  const fetchImpl = opts.fetchImpl ?? globalThis.fetch;
+  const apiBaseUrl = opts.apiBaseUrl ?? 'https://api.github.com';
   await mkdir(join(workDir, 'dist'), { recursive: true });
 
   const root = await loadLatestRoot(repoRoot);
@@ -311,55 +420,61 @@ async function fetchStateCmd(opts) {
   const existingFiles = new Map();
   let ledgerRels = [];
   if (repoSlug && token) {
-    const relRes = await fetch(`https://api.github.com/repos/${repoSlug}/releases?per_page=20`, {
-      headers: { Authorization: `Bearer ${token}`, Accept: 'application/vnd.github+json' },
-    });
-    if (relRes.ok) {
-      const releases = await relRes.json();
-      ledgerRels = releases
-        .filter(r => /^ledger-\d{4}-\d{2}/.test(r.tag_name))
-        .sort((a, b) => (a.tag_name < b.tag_name ? 1 : -1));
-      for (const rel of ledgerRels) {
-        const manifests = (rel.assets ?? []).filter(a => /^ledger-manifest.*\.json$/.test(a.name));
-        if (manifests.length > 0 && !previousLedger) {
-          manifests.sort((a, b) => (a.created_at < b.created_at ? 1 : -1));
-          const mRes = await fetch(manifests[0].url, {
-            headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' },
-          });
-          if (mRes.ok) previousLedger = await mRes.json();
-        }
-        for (const asset of rel.assets ?? []) {
-          if (asset.name.startsWith('v1__')) {
-            const relPath = asset.name.replaceAll('__', '/');
-            if (!existingFiles.has(relPath)) {
-              const aRes = await fetch(asset.url, {
-                headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' },
-              });
-              if (aRes.ok) existingFiles.set(relPath, new Uint8Array(await aRes.arrayBuffer()));
+    const releases = await listAllReleases({ repoSlug, token, fetchImpl, apiBaseUrl });
+    ledgerRels = releases
+      .filter(r => /^ledger-\d{4}-\d{2}(?:-p\d+)?$/.test(r?.tag_name ?? ''))
+      .sort((a, b) => compareLedgerReleaseTags(b.tag_name, a.tag_name));
+    const latestManifest = selectLatestLedgerManifestAsset(ledgerRels);
+    if (latestManifest) {
+      const mRes = await fetchImpl(latestManifest.url, {
+        headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' },
+      });
+      if (!mRes.ok) {
+        fail('GITHUB_API_ERROR', `读取最新账本清单失败 (${mRes.status}): ${latestManifest.name}`);
+      }
+      previousLedger = await mRes.json();
+    }
+    for (const rel of ledgerRels) {
+      for (const asset of rel.assets ?? []) {
+        if (asset.name.startsWith('v1__')) {
+          const relPath = asset.name.replaceAll('__', '/');
+          if (!existingFiles.has(relPath)) {
+            const aRes = await fetchImpl(asset.url, {
+              headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' },
+            });
+            if (!aRes.ok) {
+              fail('GITHUB_API_ERROR', `读取不可变账本资产失败 (${aRes.status}): ${asset.name}`);
             }
+            existingFiles.set(relPath, new Uint8Array(await aRes.arrayBuffer()));
           }
         }
       }
+    }
 
-      // 优先还原 prebuilt Astro 静态前端，以免 fast-revoke / renew-metadata 丢失前端页面
-      if (previousLedger?.siteBundle?.assetName) {
-        for (const rel of ledgerRels) {
-          const bundleAsset = (rel.assets ?? []).find(a => a.name === previousLedger.siteBundle.assetName);
-          if (!bundleAsset) continue;
-          const bRes = await fetch(bundleAsset.url, {
-            headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' },
-          });
-          if (bRes.ok) {
-            const bundleFiles = unpackSiteBundle(
-              new Uint8Array(await bRes.arrayBuffer()),
-              previousLedger.siteBundle,
-            );
-            for (const [sitePath, siteBytes] of bundleFiles.entries()) {
-              if (!existingFiles.has(sitePath)) existingFiles.set(sitePath, siteBytes);
-            }
-          }
-          break;
+    // 优先还原 prebuilt Astro 静态前端，以免 fast-revoke / renew-metadata 丢失前端页面
+    if (previousLedger?.siteBundle?.assetName) {
+      let restoredBundle = false;
+      for (const rel of ledgerRels) {
+        const bundleAsset = (rel.assets ?? []).find(a => a.name === previousLedger.siteBundle.assetName);
+        if (!bundleAsset) continue;
+        const bRes = await fetchImpl(bundleAsset.url, {
+          headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' },
+        });
+        if (!bRes.ok) {
+          fail('GITHUB_API_ERROR', `读取前端静态包失败 (${bRes.status}): ${bundleAsset.name}`);
         }
+        const bundleFiles = unpackSiteBundle(
+          new Uint8Array(await bRes.arrayBuffer()),
+          previousLedger.siteBundle,
+        );
+        for (const [sitePath, siteBytes] of bundleFiles.entries()) {
+          if (!existingFiles.has(sitePath)) existingFiles.set(sitePath, siteBytes);
+        }
+        restoredBundle = true;
+        break;
+      }
+      if (!restoredBundle) {
+        fail('LEDGER_CORRUPT', `缺少记录中的前端静态包资产：${previousLedger.siteBundle.assetName}`);
       }
     }
   }
@@ -369,8 +484,8 @@ async function fetchStateCmd(opts) {
 
   if (baseUrl) {
     try {
-      const headRes = await fetch(new URL('/v1/head.json', baseUrl).href, { cache: 'no-cache', redirect: 'error' });
-      const revRes = await fetch(new URL('/v1/revocations.json', baseUrl).href, { cache: 'no-cache', redirect: 'error' });
+      const headRes = await fetchImpl(new URL('/v1/head.json', baseUrl).href, { cache: 'no-cache', redirect: 'error' });
+      const revRes = await fetchImpl(new URL('/v1/revocations.json', baseUrl).href, { cache: 'no-cache', redirect: 'error' });
       if (headRes.status === 200 && revRes.status === 200) {
         const headBytes = new Uint8Array(await headRes.arrayBuffer());
         const revBytes = new Uint8Array(await revRes.arrayBuffer());
@@ -407,16 +522,32 @@ async function fetchStateCmd(opts) {
   return { ok: true, hasPreviousLedger: Boolean(previousLedger), hasLive: Boolean(liveWatermark), renewCatalog };
 }
 
-async function signRevocationCmd(opts) {
+export async function signRevocationCmd(opts) {
   const repoRoot = opts['repo-root'] ? resolve(opts['repo-root']) : REPO_ROOT;
   const workDir = resolve(opts['work-dir']);
   const revKey = loadEnvKey('WEFTALE_SHOP_REVOCATION_KEY_PEM', 'revocation');
   const root = await loadLatestRoot(repoRoot);
   const previousLedger = JSON.parse(await readFile(join(workDir, 'previous-ledger.json'), 'utf8'));
   const liveWatermark = JSON.parse(await readFile(join(workDir, 'live-watermark.json'), 'utf8'));
-  const revocationsAdd = opts['revocations-file']
+  const repoRules = await loadRepoRevocationRules(repoRoot);
+  const extraRules = opts['revocations-file']
     ? JSON.parse(await readFile(resolve(opts['revocations-file']), 'utf8'))
     : [];
+  const mergedRulesMap = new Map();
+  const revocationsAdd = [];
+  for (const rule of [...repoRules, ...(Array.isArray(extraRules) ? extraRules : [extraRules])]) {
+    if (!rule || typeof rule !== 'object') continue;
+    const canon = canonicalize(rule);
+    const existing = mergedRulesMap.get(rule.ruleId);
+    if (existing !== undefined) {
+      if (existing !== canon) {
+        fail('REVOCATION_MUTATION_FORBIDDEN', `吊销规则 ${rule.ruleId} 内容冲突，禁止改写`);
+      }
+      continue;
+    }
+    mergedRulesMap.set(rule.ruleId, canon);
+    revocationsAdd.push(rule);
+  }
   const existingFiles = await readDistTree(join(workDir, 'dist'));
   const now = Math.floor(Date.now() / 1000) * 1000;
 

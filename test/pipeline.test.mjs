@@ -15,15 +15,18 @@ import {
 } from '../src/cli/crypto.mjs';
 import { writeZip } from '../src/cli/zip.mjs';
 import {
-  checkReleaseAssetQuota, ledgerReleaseTag, parsePluginReleaseTag,
+  checkReleaseAssetQuota, compareLedgerReleaseTags, ledgerReleaseTag, parsePluginReleaseTag,
   pluginAssetName, pluginReleaseDownloadUrl, pluginReleaseTag,
 } from '../tools/pipeline/release-naming.mjs';
 import {
-  acquireArtifact, loadAdmissionPolicy, runPrCheck,
+  acquireArtifact, loadAdmissionPolicy, runPrCheck, validateSubmissionFile,
 } from '../tools/pipeline/pr-validate.mjs';
 import {
   buildCatalogRelease, buildFastRevocation, readDistTree, verifyPreservationGate, writeDistTree,
 } from '../tools/pipeline/catalog-builder.mjs';
+import {
+  listAllReleases, loadRepoRevocationRules, selectLatestLedgerManifestAsset,
+} from '../tools/pipeline/ci-stage.mjs';
 import {
   ensurePluginReleaseAndUploadAsset, uploadLedgerAssets,
 } from '../tools/pipeline/github-release.mjs';
@@ -637,6 +640,210 @@ describe('控制面与 GitHub Pages 发布管线', () => {
     } finally {
       server?.close();
       await rm(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it('C-3: PR 检查与账本构建阻断组合包跨命名空间、保留子单元与跨发布者/跨包单元抢注', async () => {
+    const nowMs = Math.floor(Date.now() / 1000) * 1000;
+    const { limits, taxonomy } = await loadAdmissionPolicy(REPO_ROOT);
+    const ownerA = generateKeyPairSync('ml-dsa-65');
+    const ownerB = generateKeyPairSync('ml-dsa-65');
+    const pubDescA = publicKeyDescriptor(ownerA.publicKey);
+    const pubDescB = publicKeyDescriptor(ownerB.publicKey);
+
+    const { submission: pkgASub, ownerRecord: ownerRecA } = makeSignedPluginSubmission({
+      id: 'paper.alpha',
+      version: '1.0.0',
+      category: 'command',
+      publisherKeyPair: ownerA,
+      actorId: 1001,
+      sourceUrl: 'https://downloads.example.invalid/alpha.zip',
+    });
+
+    const { rootDocument, keys } = makeRootAndKeys(nowMs);
+    const ledgerAfterA = await buildCatalogRelease({
+      rootDocument,
+      submissions: [pkgASub],
+      keys,
+      now: nowMs,
+    });
+    assert.deepEqual(ledgerAfterA.nextLedger.unitOwners['paper.alpha'], {
+      packageId: 'paper.alpha',
+      publisherKeyId: pubDescA.keyId,
+    });
+
+    const makeBundleSub = (pkgId, unitIds, kp, actorId) => {
+      const pubDesc = publicKeyDescriptor(kp.publicKey);
+      const fakeZip = Buffer.from(`${pkgId}-zip`, 'utf8');
+      const zipSha = sha256Digest(fakeZip);
+      const units = unitIds.map((uid, idx) => ({
+        dir: `u${idx}`,
+        id: uid,
+        version: '1.0.0',
+        kind: 'datapack',
+        execution: 'data',
+        ir: '^1',
+        targets: [],
+        archiveHash: sha256Digest(Buffer.from(`${uid}-${idx}`, 'utf8')),
+        permissions: {
+          caps: [],
+          registers: [],
+          writes: { hooks: [], intercepts: [], isolateProvides: [], invokes: [] },
+          flagNamespaces: [],
+          persistence: null,
+        },
+      }));
+      const body = {
+        schema: 1,
+        registry: 'weftale.official',
+        type: 'manifest',
+        id: pkgId,
+        version: '1.0.0',
+        kind: 'bundle',
+        name: `Bundle ${pkgId}`,
+        summary: 'Bundle test',
+        category: 'story',
+        tags: ['test'],
+        license: 'MIT',
+        publisher: { name: 'Tester', key: pubDesc },
+        hostRange: '>=0.1.0 <1.0.0',
+        environments: ['browser'],
+        units,
+        dependencies: [],
+        artifact: { url: `/v1/blobs/sha256/${zipSha.slice(7)}.zip`, mediaType: 'application/zip', bytes: fakeZip.length, sha256: zipSha },
+        source: { mode: 'prebuilt', repository: 'https://github.com/example/bundle', commit: 'c'.repeat(40), url: 'https://downloads.example.invalid/bundle.zip' },
+      };
+      return {
+        action: 'publish',
+        proposal: { signed: body, signatures: [signRegistryBody(body, 'publisher', kp.privateKey)] },
+      };
+    };
+
+    // 同一发布者用另一组合包抢占既有包 paper.alpha 的单元 ID
+    const hijackSameOwner = makeBundleSub('paper.bundle-hijack', ['paper.alpha'], ownerA, 1001);
+    await assert.rejects(
+      () => validateSubmissionFile({
+        filePath: 'submissions/paper/paper.bundle-hijack.json',
+        submissionBytes: Buffer.from(canonicalize(hijackSameOwner), 'utf8'),
+        actorId: 1001,
+        ownerRecord: ownerRecA,
+        policy: limits,
+        taxonomy,
+        existingLedger: ledgerAfterA.nextLedger,
+        now: nowMs,
+      }),
+      err => err.code === 'UNIT_ID_CONFLICT',
+    );
+    await assert.rejects(
+      () => buildCatalogRelease({
+        previousLedger: ledgerAfterA.nextLedger,
+        rootDocument,
+        submissions: [hijackSameOwner],
+        keys,
+        now: nowMs + 1000,
+        existingFiles: ledgerAfterA.files,
+      }),
+      err => err.code === 'UNIT_BINDING_CONFLICT',
+    );
+
+    // 组合包试图用保留子单元 ID（先经结构命名空间一致性拦截，同命名空间下的保留单元 ID 由 PR 保留策略拦截）
+    const reservedChild = makeBundleSub('other.bundle-ok', ['other.ok', 'weftale.reserved-child'], ownerB, 2002);
+    const ownerRecB = { namespace: 'other', owners: [{ githubId: 2002, keys: [pubDescB] }] };
+    await assert.rejects(
+      () => validateSubmissionFile({
+        filePath: 'submissions/other/other.bundle-ok.json',
+        submissionBytes: Buffer.from(canonicalize(reservedChild), 'utf8'),
+        actorId: 2002,
+        ownerRecord: ownerRecB,
+        policy: limits,
+        taxonomy,
+        now: nowMs,
+      }),
+      err => err.code === 'INVALID_DOCUMENT' || err.code === 'NAMESPACE_MISMATCH' || err.code === 'RESERVED_ID',
+    );
+
+    const reservedSameNs = makeBundleSub('paper.bundle-res', ['paper.reserved-unit'], ownerA, 1001);
+    await assert.rejects(
+      () => validateSubmissionFile({
+        filePath: 'submissions/paper/paper.bundle-res.json',
+        submissionBytes: Buffer.from(canonicalize(reservedSameNs), 'utf8'),
+        actorId: 1001,
+        ownerRecord: ownerRecA,
+        policy: { ...limits, reservedRootPluginIds: [...limits.reservedRootPluginIds, 'paper.reserved-unit'] },
+        taxonomy,
+        now: nowMs,
+      }),
+      err => err.code === 'RESERVED_ID',
+    );
+    await assert.rejects(
+      () => validateSubmissionFile({
+        filePath: 'submissions/paper/paper.bundle-res.json',
+        submissionBytes: Buffer.from(canonicalize(reservedSameNs), 'utf8'),
+        actorId: 1001,
+        ownerRecord: ownerRecA,
+        policy: limits,
+        taxonomy,
+        existingUnitOwners: { 'paper.reserved-unit': { packageId: 'other.holder', publisherKeyId: pubDescB.keyId } },
+        now: nowMs,
+      }),
+      err => err.code === 'UNIT_ID_CONFLICT',
+    );
+  });
+
+  it('H-14: 分页抓取全部 Release、数值排序账本分片、合并仓库吊销规则且先部署 Pages 再归档账本', async () => {
+    const tags = ['ledger-2026-12-p2', 'ledger-2026-12-p10', 'ledger-2026-11-p3', 'ledger-2026-12'];
+    tags.sort((a, b) => compareLedgerReleaseTags(b, a));
+    assert.deepEqual(tags, ['ledger-2026-12-p10', 'ledger-2026-12-p2', 'ledger-2026-12', 'ledger-2026-11-p3']);
+
+    const picked = selectLatestLedgerManifestAsset([
+      { tag_name: 'ledger-2026-12-p2', assets: [{ name: 'ledger-manifest-10-10.json', url: 'u2' }] },
+      { tag_name: 'ledger-2026-12-p10', assets: [{ name: 'ledger-manifest-11-11.json', url: 'u10' }] },
+    ]);
+    assert.equal(picked?.name, 'ledger-manifest-11-11.json');
+
+    const requestedUrls = [];
+    const pagedReleases = await listAllReleases({
+      repoSlug: 'CyberNova2333/weftale-extension-shop',
+      token: 'dummy-token',
+      perPage: 2,
+      fetchImpl: async (url) => {
+        requestedUrls.push(url);
+        if (new URL(url).searchParams.get('page') !== '2') {
+          return new Response(JSON.stringify([{ id: 1 }, { id: 2 }]), {
+            status: 200,
+            headers: {
+              link: '<https://api.github.com/repos/CyberNova2333/weftale-extension-shop/releases?per_page=2&page=2>; rel="next"',
+            },
+          });
+        }
+        return new Response(JSON.stringify([{ id: 3 }]), { status: 200 });
+      },
+    });
+    assert.equal(requestedUrls.length, 2);
+    assert.deepEqual(pagedReleases.map(r => r.id), [1, 2, 3]);
+
+    const tmp = await mkdtemp(join(tmpdir(), 'weftale-h14-'));
+    try {
+      await mkdir(join(tmp, 'security/revocations'), { recursive: true });
+      await writeFile(join(tmp, 'security/revocations/01.json'), JSON.stringify([
+        { ruleId: 'rev-a', selector: { kind: 'id', id: 'paper.bad' }, reason: 'abuse', notice: 'a', issuedAt: '2026-12-17T00:00:00Z' },
+      ]));
+      const rules = await loadRepoRevocationRules(tmp);
+      assert.equal(rules.length, 1);
+      assert.equal(rules[0].ruleId, 'rev-a');
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+
+    const releaseYml = await readFile(resolve(REPO_ROOT, '.github/workflows/release-pages.yml'), 'utf8');
+    const revokeYml = await readFile(resolve(REPO_ROOT, '.github/workflows/revoke-fast.yml'), 'utf8');
+    const renewYml = await readFile(resolve(REPO_ROOT, '.github/workflows/renew-metadata.yml'), 'utf8');
+    assert.match(releaseYml, /['"]security\/revocations\/\*\*['"]/);
+    for (const [name, yml] of [['release-pages.yml', releaseYml], ['revoke-fast.yml', revokeYml], ['renew-metadata.yml', renewYml]]) {
+      assert.ok(yml.includes('deploy-pages:'), `${name} 缺少 deploy-pages`);
+      assert.ok(yml.includes('archive-ledger:'), `${name} 缺少 archive-ledger`);
+      assert.ok(yml.indexOf('deploy-pages:') < yml.indexOf('archive-ledger:'), `${name} deploy-pages 须先于 archive-ledger`);
+      assert.match(yml, /archive-ledger:\s*\n(?:\s+[^\n]*\n)*?\s+needs:\s*deploy-pages\b/, `${name} archive-ledger 须依赖 deploy-pages`);
     }
   });
 });

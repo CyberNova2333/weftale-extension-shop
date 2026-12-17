@@ -236,8 +236,8 @@ function unit(value, path) {
     requireValue(value.execution === 'data', '声明式单元不得采用代码执行等级', path + '.execution');
     text(value.ir, path + '.ir');
     requireValue(value.permissions.caps.length === 0 && value.permissions.registers.length === 0, '数据单元不得声明代码能力或登记位', path + '.permissions');
-    for (const field of ['hooks', 'intercepts', 'isolateProvides']) {
-      requireValue(value.permissions.writes[field].length === 0, '数据单元不得声明代码写边', path + '.permissions.writes.' + field);
+    for (const field of ['hooks', 'intercepts', 'isolateProvides', 'invokes']) {
+      requireValue(value.permissions.writes[field].length === 0, '数据单元不得声明代码写边或受控调用', path + '.permissions.writes.' + field);
     }
   } else {
     choice(value.execution, value.kind === 'plugin' ? ['isolated-codec', 'trusted-realm'] : ['trusted-realm'], path + '.execution');
@@ -293,6 +293,10 @@ function manifestBody(value, path) {
     const only = value.units[0];
     requireValue(only.dir === '.' && only.id === value.id && only.version === value.version && only.kind === value.kind, '独立单元与外层发行身份不一致', path + '.units[0]');
   } else {
+    const pkgNs = value.id.split('.')[0];
+    value.units.forEach((item, i) => {
+      requireValue(item.id.split('.')[0] === pkgNs, '组合包所有子单元 ID 必须与外层包同属同一命名空间', `${path}.units[${i}].id`);
+    });
     // NUL 不允许出现在原路径中；以它替换分隔符，使所有子项紧随父项排列。
     // 避免对一个超长多段路径反复 slice/join 导致平方级时间。
     const dirs = value.units.map((item) => item.dir.replaceAll('/', '\0')).sort();

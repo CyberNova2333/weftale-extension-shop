@@ -89,9 +89,24 @@ jobs:
           path: ${{ runner.temp }}/fast
           retention-days: 1
 
+  deploy-pages:
+    name: 原子部署紧急吊销快照
+    needs: sign-revocation-and-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+
   archive-ledger:
     name: 归档吊销历史账本
-    needs: sign-revocation-and-gate
+    needs: deploy-pages
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -111,24 +126,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node tools/pipeline/ci-stage.mjs archive-ledger --work-dir "$RUNNER_TEMP/fast"
 
-  deploy-pages:
-    name: 原子部署紧急吊销快照
-    needs: archive-ledger
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    permissions:
-      pages: write
-      id-token: write
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
-
   probe-live:
     name: 验证吊销列表上线与寿命
-    needs: deploy-pages
+    needs: archive-ledger
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

@@ -41,6 +41,7 @@ function emptyLedger(rootVersion) {
     featuredIds: [],
     versionBindings: {},
     unitBindings: {},
+    unitOwners: {},
     revocations: [],
     immutableFiles: {},
     siteBundle: null,
@@ -156,6 +157,36 @@ function paginateCards(cards) {
   return pages;
 }
 
+function resolveUnitOwnerMap(ledger, files) {
+  const owners = {};
+  if (ledger?.unitOwners && typeof ledger.unitOwners === 'object') {
+    for (const [uid, entry] of Object.entries(ledger.unitOwners)) {
+      if (entry && typeof entry.packageId === 'string' && typeof entry.publisherKeyId === 'string') {
+        owners[uid] = { packageId: entry.packageId, publisherKeyId: entry.publisherKeyId };
+      }
+    }
+  }
+  if (ledger?.packages && files instanceof Map) {
+    for (const [pkgId, pkg] of Object.entries(ledger.packages)) {
+      for (const ver of pkg.versions ?? []) {
+        const mSha = ver.manifestRef?.sha256;
+        if (!mSha) continue;
+        const mBytes = files.get(`v1/objects/sha256/${mSha.slice(7)}.json`);
+        if (!mBytes) continue;
+        const mDoc = parseStrictJSON(mBytes, { canonical: true });
+        const pubKeyId = mDoc?.signed?.publisher?.key?.keyId;
+        if (!pubKeyId) continue;
+        for (const u of mDoc?.signed?.units ?? []) {
+          if (!Object.hasOwn(owners, u.id)) {
+            owners[u.id] = { packageId: pkgId, publisherKeyId: pubKeyId };
+          }
+        }
+      }
+    }
+  }
+  return owners;
+}
+
 export async function buildCatalogRelease({
   previousLedger,
   liveWatermark,
@@ -179,6 +210,7 @@ export async function buildCatalogRelease({
   const nextLedger = clone(ledgerPrev);
   nextLedger.rootVersion = rootVersion;
   const files = normalizeExistingMap(existingFiles);
+  nextLedger.unitOwners = resolveUnitOwnerMap(nextLedger, files);
 
   // 写入并记录当前可信根。
   const rootRelPath = `v1/roots/${rootVersion}.json`;
@@ -229,7 +261,24 @@ export async function buildCatalogRelease({
         manifestBytes = mRec.bytes;
         manifestRef = mRec.ref;
 
+        const existingPkgOwner = nextLedger.unitOwners[body.id];
+        if (existingPkgOwner && existingPkgOwner.packageId !== body.id) {
+          fail('UNIT_BINDING_CONFLICT', `扩展 ID ${body.id} 已被组合包 ${existingPkgOwner.packageId} 作为子单元占用`);
+        }
+
         for (const unit of body.units) {
+          if (Object.hasOwn(nextLedger.packages, unit.id) && unit.id !== body.id) {
+            fail('UNIT_BINDING_CONFLICT', `子单元 ${unit.id} 与既有外层包同名冲突`);
+          }
+          const unitOwner = nextLedger.unitOwners[unit.id];
+          if (unitOwner && (unitOwner.packageId !== body.id || unitOwner.publisherKeyId !== body.publisher.key.keyId)) {
+            fail('UNIT_BINDING_CONFLICT', `单元 ${unit.id} 已归属扩展 ${unitOwner.packageId} 或另一发布者，禁止抢注或复用`);
+          }
+          nextLedger.unitOwners[unit.id] = {
+            packageId: body.id,
+            publisherKeyId: body.publisher.key.keyId,
+          };
+
           const ubKey = `${unit.id}@${unit.version}`;
           const ubPath = `v1/units/${unit.id}/${unit.version}.json`;
           const unitBinding = {

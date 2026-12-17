@@ -282,4 +282,53 @@ describe('ZIP 安全解析与 Weftale 四档包取证', () => {
     assert.equal(evalRes.codeFindings.length, 1);
     assert.equal(evalRes.codeFindings[0].code, 'DYNAMIC_CODE_SYNTAX');
   });
+
+  it('C-3/H-13：ZIP 查验拒绝 datapack 声明 invokes 与跨命名空间组合包子单元，允许 plugin 保留 invokes', () => {
+    const { privateKey } = generateKeyPairSync('ml-dsa-65');
+
+    const dataWithInvokes = buildPackZip({
+      manifest: {
+        format: 1, id: 'paper.data-invokes', version: '1.0.0', name: 'Bad Data', publisher: 'p',
+        kind: 'datapack', ir: 'adv@1', targets: [], caps: [], registers: [],
+        writes: { hooks: [], intercepts: [], isolateProvides: [], invokes: ['platform:settings#read'] },
+      },
+      extraFiles: { 'data/a.json': '{}' },
+    });
+    assert.throws(() => inspectWeftaleZip(dataWithInvokes), err => err.code === 'PACK_INVALID');
+
+    const pluginWithInvokes = buildPackZip({
+      signWithKey: privateKey,
+      manifest: {
+        format: 1, id: 'paper.plugin-invokes', version: '1.0.0', name: 'Good Plugin', publisher: 'p',
+        kind: 'plugin', entry: 'code/index.mjs', persistence: 'none',
+        targets: ['platform@1'], caps: [], budget: { archiveBytes: 1024 * 1024 }, registers: [],
+        writes: { hooks: [], intercepts: [], isolateProvides: [], invokes: ['platform:settings#read'] },
+      },
+      extraFiles: { 'code/index.mjs': 'export const ok = true;' },
+    });
+    const inspected = inspectWeftaleZip(pluginWithInvokes, { environments: ['browser'] });
+    assert.equal(inspected.packageKind, 'plugin');
+    assert.deepEqual(inspected.units[0].permissions.writes.invokes, ['platform:settings#read']);
+
+    const childManifest = {
+      format: 1, id: 'other.hijack', version: '1.0.0', name: 'Hijack', publisher: 'p',
+      kind: 'datapack', ir: 'adv@1', targets: [], caps: [], registers: [],
+      writes: { hooks: [], intercepts: [], isolateProvides: [] },
+    };
+    const childFileBytes = Buffer.from('{}', 'utf8');
+    const childPackBytes = Buffer.from(canonicalize({
+      ...childManifest,
+      files: { 'data/a.json': sha256Digest(childFileBytes) },
+    }), 'utf8');
+    const rootPackBytes = Buffer.from(canonicalize({
+      format: 1, id: 'paper.bundle', version: '1.0.0', name: 'Bundle', publisher: 'p',
+      kind: 'bundle', units: ['sub'],
+    }), 'utf8');
+    const crossNsBundle = writeZip({
+      'pack.json': rootPackBytes,
+      'sub/pack.json': childPackBytes,
+      'sub/data/a.json': childFileBytes,
+    });
+    assert.throws(() => inspectWeftaleZip(crossNsBundle), err => err.code === 'PACK_INVALID');
+  });
 });

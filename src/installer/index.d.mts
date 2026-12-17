@@ -98,6 +98,8 @@ export function resolveInstallClosure(options: CryptoOptions & {
   signedHead: SignedCatalogHead | string | ArrayBufferView;
   signedRevocationList: SignedRevocationList | string | ArrayBufferView;
   fetchObject: (ref: JsonRef, kind: string) => Promise<Uint8Array>;
+  existingUnitOwners?: ReadonlyMap<string, string> | Readonly<Record<string, string>>;
+  existingPackageSpecs?: ReadonlyMap<string, { version: string; manifestSha256: Digest }> | Readonly<Record<string, { version: string; manifestSha256: Digest }>>;
   now?: number;
 }): Promise<Readonly<InstallClosure>>;
 

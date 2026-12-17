@@ -10,6 +10,7 @@
     "preview": "astro preview"
   },
   "dependencies": {
+    "@noble/post-quantum": "0.7.1",
     "astro": "7.4.14"
   }
 }

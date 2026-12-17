@@ -111,6 +111,45 @@ async function assertPublicHttpsDestination(rawUrl, lookupImpl) {
   return resolved;
 }
 
+function normalizeOwnerEntry(raw) {
+  if (!raw) return null;
+  if (typeof raw === 'string') return { packageId: raw, publisherKeyId: undefined };
+  if (typeof raw === 'object') {
+    return {
+      packageId: typeof raw.packageId === 'string' ? raw.packageId : undefined,
+      publisherKeyId: typeof raw.publisherKeyId === 'string' ? raw.publisherKeyId : undefined,
+    };
+  }
+  return null;
+}
+
+function buildExistingUnitOwnerMap(existingUnitOwners, existingLedger) {
+  const map = new Map();
+  if (existingLedger?.unitOwners && typeof existingLedger.unitOwners === 'object') {
+    for (const [uid, entry] of Object.entries(existingLedger.unitOwners)) {
+      const norm = normalizeOwnerEntry(entry);
+      if (norm) map.set(uid, norm);
+    }
+  }
+  if (existingLedger?.packages && typeof existingLedger.packages === 'object') {
+    for (const pkgId of Object.keys(existingLedger.packages)) {
+      if (!map.has(pkgId)) map.set(pkgId, { packageId: pkgId, publisherKeyId: undefined });
+    }
+  }
+  if (existingUnitOwners instanceof Map) {
+    for (const [uid, entry] of existingUnitOwners.entries()) {
+      const norm = normalizeOwnerEntry(entry);
+      if (norm) map.set(uid, norm);
+    }
+  } else if (existingUnitOwners && typeof existingUnitOwners === 'object') {
+    for (const [uid, entry] of Object.entries(existingUnitOwners)) {
+      const norm = normalizeOwnerEntry(entry);
+      if (norm) map.set(uid, norm);
+    }
+  }
+  return map;
+}
+
 export async function validateSubmissionFile({
   filePath,
   submissionBytes,
@@ -119,6 +158,8 @@ export async function validateSubmissionFile({
   policy,
   taxonomy,
   existingVersions,
+  existingLedger,
+  existingUnitOwners,
   now = Date.now(),
 }) {
   const pathMatch = typeof filePath === 'string' ? SUBMISSION_PATH.exec(filePath) : null;
@@ -169,6 +210,34 @@ export async function validateSubmissionFile({
     const manifestBody = doc.proposal.signed;
     if (canonicalize(registeredKey) !== canonicalize(manifestBody.publisher.key)) {
       fail('OWNER_KEY_MISMATCH', '提案内公钥字节与已登记所有者公钥不一致');
+    }
+    const ownerLookup = buildExistingUnitOwnerMap(existingUnitOwners, existingLedger);
+    const outerOwner = ownerLookup.get(id);
+    if (outerOwner) {
+      if (outerOwner.publisherKeyId && outerOwner.publisherKeyId !== registeredKey.keyId) {
+        fail('UNIT_ID_CONFLICT', `扩展 ID (${id}) 已被另一发布者密钥占用`);
+      }
+      if (outerOwner.packageId && outerOwner.packageId !== id) {
+        fail('UNIT_ID_CONFLICT', `扩展 ID (${id}) 已被其他组合包 (${outerOwner.packageId}) 作为子单元占用`);
+      }
+    }
+    for (const u of manifestBody.units ?? []) {
+      const unitNamespace = u.id.split('.')[0];
+      if (unitNamespace !== pathNamespace) {
+        fail('NAMESPACE_MISMATCH', `子单元 ID (${u.id}) 命名空间与提单命名空间 (${pathNamespace}) 不一致`);
+      }
+      if (isReservedExtensionId(u.id, policy)) {
+        fail('RESERVED_ID', `子单元 ID (${u.id}) 命中保留前缀或核心插件名`);
+      }
+      const unitOwner = ownerLookup.get(u.id);
+      if (unitOwner) {
+        if (unitOwner.publisherKeyId && unitOwner.publisherKeyId !== registeredKey.keyId) {
+          fail('UNIT_ID_CONFLICT', `单元 ID (${u.id}) 已被另一发布者密钥占用`);
+        }
+        if (unitOwner.packageId && unitOwner.packageId !== id) {
+          fail('UNIT_ID_CONFLICT', `单元 ID (${u.id}) 已被其他扩展 (${unitOwner.packageId}) 占用`);
+        }
+      }
     }
     await verifyProposal(doc.proposal, { now, fallback: nodeVerifyFallback });
 
@@ -378,13 +447,24 @@ export async function runPrCheck({
   policy,
   taxonomy,
   existingVersions,
+  existingLedger,
+  existingUnitOwners,
   fetchImpl,
   lookupImpl,
   recipeRunner,
   now = Date.now(),
 }) {
   const validated = await validateSubmissionFile({
-    filePath, submissionBytes, actorId, ownerRecord, policy, taxonomy, existingVersions, now,
+    filePath,
+    submissionBytes,
+    actorId,
+    ownerRecord,
+    policy,
+    taxonomy,
+    existingVersions,
+    existingLedger,
+    existingUnitOwners,
+    now,
   });
   if (validated.action === 'yank') {
     return {

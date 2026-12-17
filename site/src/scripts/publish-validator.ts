@@ -12,6 +12,7 @@ import {
   deriveSubmissionTarget,
 } from '../../../src/cli/submission-path.mjs';
 import { MESSAGES, type Locale } from '../lib/i18n';
+import { browserPqVerifyFallback } from '../lib/pq-fallback';
 import { highestExecutionTier } from '../lib/revocation-match.mjs';
 import { bindCopyButtons } from './theme-controls';
 
@@ -237,7 +238,7 @@ function initPublishValidator(): void {
     if (mode === 'publish') {
       let sigErrorCode: string | null = null;
       try {
-        const proof = await verifyProposal(proposalOrYank);
+        const proof = await verifyProposal(proposalOrYank, { fallback: browserPqVerifyFallback });
         items.push({
           ok: true,
           label: t.publish.checkSignature,

@@ -138,9 +138,24 @@ jobs:
           path: ${{ runner.temp }}/renew
           retention-days: 1
 
+  deploy-pages:
+    name: 合并原子部署 Pages
+    needs: assemble-and-gate
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    permissions:
+      pages: write
+      id-token: write
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
+
   archive-ledger:
     name: 归档续签历史至月度账本
-    needs: assemble-and-gate
+    needs: deploy-pages
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -160,24 +175,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: node tools/pipeline/ci-stage.mjs archive-ledger --work-dir "$RUNNER_TEMP/renew"
 
-  deploy-pages:
-    name: 合并原子部署 Pages
-    needs: archive-ledger
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    permissions:
-      pages: write
-      id-token: write
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4.0.5
-
   probe-live:
     name: 续签后跨 Origin 实网探活
-    needs: deploy-pages
+    needs: archive-ledger
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

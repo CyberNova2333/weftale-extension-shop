@@ -228,8 +228,9 @@ function inspectSingleUnit(unitFiles, dir, expectedOuter, options) {
       fail('PACK_INVALID', `数据包 (${dir}) 不得包含 assets/ 文件`);
     }
     if (caps.length > 0 || registers.length > 0 ||
-        writes.hooks.length > 0 || writes.intercepts.length > 0 || writes.isolateProvides.length > 0) {
-      fail('PACK_INVALID', `数据单元 (${dir}) 不得声明能力、登记位或代码写边`);
+        writes.hooks.length > 0 || writes.intercepts.length > 0 ||
+        writes.isolateProvides.length > 0 || writes.invokes.length > 0) {
+      fail('PACK_INVALID', `数据单元 (${dir}) 不得声明能力、登记位、代码写边或 invokes`);
     }
     execution = 'data';
     unitSpecific.ir = pack.ir;
@@ -383,6 +384,7 @@ export function inspectWeftaleZip(zipInput, options = {}) {
   const unitSignatures = [];
   const codeFindings = [];
   const unitIdSeen = new Set();
+  const pkgNs = rootPack.id.split('.')[0];
   let codePublisherFingerprint = options.expectedPublisherKeyId;
 
   for (const dir of unitDirs) {
@@ -396,6 +398,9 @@ export function inspectWeftaleZip(zipInput, options = {}) {
       environments,
       expectedPublisherKeyId: codePublisherFingerprint,
     });
+    if (res.unit.id.split('.')[0] !== pkgNs) {
+      fail('PACK_INVALID', `bundle 子单元 ${res.unit.id} 必须与外层包 ${rootPack.id} 同属命名空间 ${pkgNs}`);
+    }
     if (unitIdSeen.has(res.unit.id)) fail('PACK_INVALID', `bundle 存在重复单元 ID：${res.unit.id}`);
     unitIdSeen.add(res.unit.id);
     if (res.signatureInfo.state === 'valid') {

@@ -221,3 +221,20 @@ test('错误消息不回显来源凭据或未知字段内容', () => {
   unknown[marker] = true;
   assert.throws(() => validateDocument(unknown), error => error instanceof RegistryError && !error.message.includes(marker) && !String(error.path).includes(marker));
 });
+test('C-3/H-13：组合包限制子单元同命名空间，datapack 禁 invokes 而 plugin/isolated-codec 保留 invokes', () => {
+  const pkg = manifest();
+  pkg.signed.kind = 'bundle';
+  const baseUnit = clone(pkg.signed.units[0]);
+  pkg.signed.units = [
+    { ...clone(baseUnit), dir: 'a', id: 'paper.unit-a' },
+    { ...clone(baseUnit), dir: 'b', id: 'other.unit-b' },
+  ];
+  rejects(pkg, 'manifest');
+
+  pkg.signed.units[1].id = 'paper.unit-b';
+  assert.doesNotThrow(() => validateDocument(pkg, { kind: 'manifest' }));
+
+  const dataWithInvokes = manifest();
+  dataWithInvokes.signed.units[0].permissions.writes.invokes = ['platform:settings#read'];
+  rejects(dataWithInvokes, 'manifest');
+});

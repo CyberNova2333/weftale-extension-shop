@@ -162,7 +162,7 @@ function makeCatalogSnapshot({ env, detailsById, manifests = [], revocations = [
       kind: 'datapack',
       category: 'story',
       tags: ['test'],
-      environments: listed[0]?.environments ?? ['browser'],
+      environments: listed.length > 0 ? [...new Set(listed.flatMap(v => v.environments))] : [],
       latestStable: listed[0]?.version ?? null,
       listed: listed.length > 0,
       detail: detailRef,
@@ -186,7 +186,7 @@ function makeCatalogSnapshot({ env, detailsById, manifests = [], revocations = [
     registry: 'weftale.official',
     type: 'catalog-index',
     listedCount: cards.filter(c => c.listed).length,
-    featured: cards.slice(0, 12),
+    featured: cards.filter(c => c.listed).slice(0, 12),
     directory: dirRef,
   });
 
@@ -441,6 +441,7 @@ describe('P3 closure resolution, permissions, transaction & runtime revocations'
       nowMs,
       manifests: [dupA, dupRoot],
       detailsById: {
+        'pkg.dup-a': [{ state: 'listed', version: '1.0.0', environments: ['browser'], hostRange: '>=0.1.0 <1.0.0', manifest: dupA.ref }],
         'pkg.dup-root': [{ state: 'listed', version: '1.0.0', environments: ['browser'], hostRange: '>=0.1.0 <1.0.0', manifest: dupRoot.ref }],
       },
     });
@@ -729,15 +730,16 @@ describe('P3 closure resolution, permissions, transaction & runtime revocations'
       env,
       nowMs,
       manifests: all,
-      detailsById: {
-        [`chain.n${MAX_CLOSURE_DEPTH}`]: [{
+      detailsById: Object.fromEntries(all.map((pkg) => [
+        pkg.manifest.signed.id,
+        [{
           state: 'listed',
           version: '1.0.0',
           environments: ['browser'],
           hostRange: '>=0.1.0 <1.0.0',
-          manifest: child.ref,
+          manifest: pkg.ref,
         }],
-      },
+      ])),
     });
     await assert.rejects(
       () => resolveInstallClosure({
@@ -752,6 +754,145 @@ describe('P3 closure resolution, permissions, transaction & runtime revocations'
         fallback: nodeVerifyFallback,
       }),
       { code: 'DEPENDENCY_CONFLICT' },
+    );
+  });
+
+  it('C-3/C-4: rejects cross-root existingUnitOwners conflict, rejects required yanked deps, drops optional yanked deps, and rejects dep manifest mismatch', async () => {
+    const nowMs = Math.floor(Date.now() / 1000) * 1000;
+    const env = makeEnvKeys(nowMs);
+    const pub = generateKeyPairSync('ml-dsa-65');
+
+    // C-3: cross-root unit ownership conflict
+    const conflictPkg = makeSignedManifest({
+      id: 'pkg.new-bundle',
+      version: '1.0.0',
+      kind: 'bundle',
+      publisherKeyPair: pub,
+      releaseKeyPair: env.rel,
+      unitOverrides: { unitId: 'pkg.shared-unit' },
+    });
+    const conflictSnap = makeCatalogSnapshot({
+      env,
+      nowMs,
+      manifests: [conflictPkg],
+      detailsById: {
+        'pkg.new-bundle': [{ state: 'listed', version: '1.0.0', environments: ['browser'], hostRange: '>=0.1.0 <1.0.0', manifest: conflictPkg.ref }],
+      },
+    });
+    await assert.rejects(
+      () => resolveInstallClosure({
+        target: { schema: 1, registry: 'weftale.official', type: 'install-intent', id: 'pkg.new-bundle', version: '1.0.0' },
+        environment: 'browser',
+        hostVersion: '0.1.0',
+        trustedRoot: env.rootDoc,
+        signedHead: conflictSnap.signedHead,
+        signedRevocationList: conflictSnap.signedRevocationList,
+        fetchObject: conflictSnap.fetchObject,
+        now: nowMs,
+        fallback: nodeVerifyFallback,
+        existingUnitOwners: { 'pkg.shared-unit': 'pkg.existing-bundle' },
+      }),
+      { code: 'DEPENDENCY_CONFLICT' },
+    );
+
+    // C-4: yanked required dependency vs yanked optional dependency vs mismatched detail manifest ref
+    const yankedReq = makeSignedManifest({ id: 'pkg.yanked-req', version: '1.0.0', publisherKeyPair: pub, releaseKeyPair: env.rel });
+    const yankedOpt = makeSignedManifest({ id: 'pkg.yanked-opt', version: '1.0.0', publisherKeyPair: pub, releaseKeyPair: env.rel });
+    const listedDep = makeSignedManifest({ id: 'pkg.listed-dep', version: '1.0.0', publisherKeyPair: pub, releaseKeyPair: env.rel });
+
+    const rootReqYanked = makeSignedManifest({
+      id: 'pkg.root-req-yanked',
+      version: '1.0.0',
+      kind: 'datapack',
+      publisherKeyPair: pub,
+      releaseKeyPair: env.rel,
+      dependencies: [
+        { id: 'pkg.yanked-req', range: '1.0.0', version: '1.0.0', manifest: yankedReq.ref, environments: ['browser'], optional: false },
+      ],
+    });
+    const rootOptYanked = makeSignedManifest({
+      id: 'pkg.root-opt-yanked',
+      version: '1.0.0',
+      kind: 'datapack',
+      publisherKeyPair: pub,
+      releaseKeyPair: env.rel,
+      dependencies: [
+        { id: 'pkg.listed-dep', range: '1.0.0', version: '1.0.0', manifest: listedDep.ref, environments: ['browser'], optional: false },
+        { id: 'pkg.yanked-opt', range: '1.0.0', version: '1.0.0', manifest: yankedOpt.ref, environments: ['browser'], optional: true },
+      ],
+    });
+    const altListed = makeSignedManifest({ id: 'pkg.listed-dep', version: '1.0.0', publisherKeyPair: pub, releaseKeyPair: env.rel, zipBytes: Buffer.from('alt', 'utf8') });
+    const rootRefMismatch = makeSignedManifest({
+      id: 'pkg.root-ref-mismatch',
+      version: '1.0.0',
+      kind: 'datapack',
+      publisherKeyPair: pub,
+      releaseKeyPair: env.rel,
+      dependencies: [
+        { id: 'pkg.listed-dep', range: '1.0.0', version: '1.0.0', manifest: altListed.ref, environments: ['browser'], optional: false },
+      ],
+    });
+
+    const yankedSnap = makeCatalogSnapshot({
+      env,
+      nowMs,
+      manifests: [yankedReq, yankedOpt, listedDep, rootReqYanked, rootOptYanked, rootRefMismatch],
+      detailsById: {
+        'pkg.yanked-req': [{ state: 'yanked', version: '1.0.0', environments: ['browser'], hostRange: '>=0.1.0 <1.0.0', manifest: yankedReq.ref, reason: 'yanked for test' }],
+        'pkg.yanked-opt': [{ state: 'yanked', version: '1.0.0', environments: ['browser'], hostRange: '>=0.1.0 <1.0.0', manifest: yankedOpt.ref, reason: 'yanked opt' }],
+        'pkg.listed-dep': [{ state: 'listed', version: '1.0.0', environments: ['browser'], hostRange: '>=0.1.0 <1.0.0', manifest: listedDep.ref }],
+        'pkg.root-req-yanked': [{ state: 'listed', version: '1.0.0', environments: ['browser'], hostRange: '>=0.1.0 <1.0.0', manifest: rootReqYanked.ref }],
+        'pkg.root-opt-yanked': [{ state: 'listed', version: '1.0.0', environments: ['browser'], hostRange: '>=0.1.0 <1.0.0', manifest: rootOptYanked.ref }],
+        'pkg.root-ref-mismatch': [{ state: 'listed', version: '1.0.0', environments: ['browser'], hostRange: '>=0.1.0 <1.0.0', manifest: rootRefMismatch.ref }],
+      },
+    });
+
+    await assert.rejects(
+      () => resolveInstallClosure({
+        target: { schema: 1, registry: 'weftale.official', type: 'install-intent', id: 'pkg.root-req-yanked', version: '1.0.0' },
+        environment: 'browser',
+        hostVersion: '0.1.0',
+        trustedRoot: env.rootDoc,
+        signedHead: yankedSnap.signedHead,
+        signedRevocationList: yankedSnap.signedRevocationList,
+        fetchObject: yankedSnap.fetchObject,
+        now: nowMs,
+        fallback: nodeVerifyFallback,
+      }),
+      { code: 'HOST_REJECTED' },
+    );
+
+    const optClosure = await resolveInstallClosure({
+      target: { schema: 1, registry: 'weftale.official', type: 'install-intent', id: 'pkg.root-opt-yanked', version: '1.0.0' },
+      environment: 'browser',
+      hostVersion: '0.1.0',
+      trustedRoot: env.rootDoc,
+      signedHead: yankedSnap.signedHead,
+      signedRevocationList: yankedSnap.signedRevocationList,
+      fetchObject: yankedSnap.fetchObject,
+      now: nowMs,
+      fallback: nodeVerifyFallback,
+    });
+    assert.deepEqual(optClosure.loadOrder.map(n => n.id), ['pkg.listed-dep', 'pkg.root-opt-yanked']);
+    assert.deepEqual(optClosure.droppedOptional, [{
+      id: 'pkg.yanked-opt',
+      version: '1.0.0',
+      reason: 'YANKED',
+    }]);
+
+    await assert.rejects(
+      () => resolveInstallClosure({
+        target: { schema: 1, registry: 'weftale.official', type: 'install-intent', id: 'pkg.root-ref-mismatch', version: '1.0.0' },
+        environment: 'browser',
+        hostVersion: '0.1.0',
+        trustedRoot: env.rootDoc,
+        signedHead: yankedSnap.signedHead,
+        signedRevocationList: yankedSnap.signedRevocationList,
+        fetchObject: yankedSnap.fetchObject,
+        now: nowMs,
+        fallback: nodeVerifyFallback,
+      }),
+      { code: 'HASH_MISMATCH' },
     );
   });
 });

@@ -64,6 +64,24 @@ export function ledgerReleaseTag(utcIsoOrYm, part = 1) {
   return part === 1 ? `ledger-${ym}` : `ledger-${ym}-p${part}`;
 }
 
+export function parseLedgerReleaseTag(tag) {
+  if (typeof tag !== 'string') fail('INVALID_TAG', '月度账本标签须为字符串');
+  const m = /^ledger-(\d{4}-\d{2})(?:-p(\d+))?$/.exec(tag);
+  if (!m) fail('INVALID_TAG', `不是规范的月度账本标签：${tag}`);
+  const part = m[2] === undefined ? 1 : Number(m[2]);
+  if (!Number.isSafeInteger(part) || part < 1) {
+    fail('INVALID_PART', `月度账本分片序号无效：${tag}`);
+  }
+  return { ym: m[1], part };
+}
+
+export function compareLedgerReleaseTags(a, b) {
+  const pa = parseLedgerReleaseTag(a);
+  const pb = parseLedgerReleaseTag(b);
+  if (pa.ym !== pb.ym) return pa.ym < pb.ym ? -1 : 1;
+  return pa.part - pb.part;
+}
+
 export function checkReleaseAssetQuota(count, limits = {}, options = {}) {
   if (!Number.isSafeInteger(count) || count < 0) {
     fail('INVALID_INPUT', '资产计数须为非负整数');

@@ -6,6 +6,7 @@ import {
   validateDocument,
   verifyReference,
 } from '../../../src/protocol/index.mjs';
+import { browserPqVerifyFallback } from '../lib/pq-fallback';
 
 export type LiveTrustStatus =
   | 'checking'
@@ -86,6 +87,7 @@ async function runLiveVerification(): Promise<void> {
       trustedRoot: bootstrap.trustedRoot,
       minSequence: bootstrap.buildCatalogSequence,
       now,
+      fallback: browserPqVerifyFallback,
     });
     const minRev = Math.max(
       bootstrap.buildRevocationSequence,
@@ -95,6 +97,7 @@ async function runLiveVerification(): Promise<void> {
       trustedRoot: bootstrap.trustedRoot,
       minSequence: minRev,
       now,
+      fallback: browserPqVerifyFallback,
     });
 
     const indexRef = headAccepted.document.signed.index;

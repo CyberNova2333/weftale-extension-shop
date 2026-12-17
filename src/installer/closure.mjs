@@ -48,6 +48,8 @@ export async function resolveInstallClosure({
   signedHead,
   signedRevocationList,
   fetchObject,
+  existingUnitOwners,
+  existingPackageSpecs,
   now = Date.now(),
   subtle,
   fallback,
@@ -98,28 +100,49 @@ export async function resolveInstallClosure({
     subtle,
   });
 
-  const pageRef = findCatalogPageForId(dirDoc, intent.id);
-  if (!pageRef) {
-    fail('HOST_REJECTED', `目录中不存在扩展：${intent.id}`);
-  }
-  const pageDoc = await loadVerifiedObject({
-    fetchObject,
-    ref: pageRef,
-    kind: 'catalog-page',
-    subtle,
-  });
-  const card = pageDoc.items.find(item => item.id === intent.id);
-  if (!card) {
-    fail('HOST_REJECTED', `对应分片中不存在扩展卡片：${intent.id}`);
+  const pageCache = new Map();
+  const detailCache = new Map();
+
+  async function lookupCatalogVersionRow(pkgId, version) {
+    const pageRef = findCatalogPageForId(dirDoc, pkgId);
+    if (!pageRef) return { status: 'no-page', row: null };
+    let pageDoc = pageCache.get(pageRef.sha256);
+    if (!pageDoc) {
+      pageDoc = await loadVerifiedObject({
+        fetchObject,
+        ref: pageRef,
+        kind: 'catalog-page',
+        subtle,
+      });
+      pageCache.set(pageRef.sha256, pageDoc);
+    }
+    const card = pageDoc.items.find(item => item.id === pkgId);
+    if (!card) return { status: 'no-card', row: null };
+    let detailDoc = detailCache.get(card.detail.sha256);
+    if (!detailDoc) {
+      detailDoc = await loadVerifiedObject({
+        fetchObject,
+        ref: card.detail,
+        kind: 'catalog-detail',
+        subtle,
+      });
+      if (detailDoc.id !== pkgId) {
+        fail('HASH_MISMATCH', `目录详情 ID (${detailDoc.id}) 与预期 ${pkgId} 不符`);
+      }
+      detailCache.set(card.detail.sha256, detailDoc);
+    }
+    const row = detailDoc.versions.find(v => v.version === version) ?? null;
+    return { status: row ? 'found' : 'no-version', row };
   }
 
-  const detailDoc = await loadVerifiedObject({
-    fetchObject,
-    ref: card.detail,
-    kind: 'catalog-detail',
-    subtle,
-  });
-  const versionRow = detailDoc.versions.find(v => v.version === intent.version);
+  const rootLookup = await lookupCatalogVersionRow(intent.id, intent.version);
+  if (rootLookup.status === 'no-page') {
+    fail('HOST_REJECTED', `目录中不存在扩展：${intent.id}`);
+  }
+  if (rootLookup.status === 'no-card') {
+    fail('HOST_REJECTED', `对应分片中不存在扩展卡片：${intent.id}`);
+  }
+  const versionRow = rootLookup.row;
   if (!versionRow) {
     fail('HOST_REJECTED', `详情中不存在目标版本：${intent.id}@${intent.version}`);
   }
@@ -167,6 +190,25 @@ export async function resolveInstallClosure({
   const resolvedNodes = new Map();
   const visiting = new Set();
   const activeUnitOwners = new Map();
+  if (existingUnitOwners instanceof Map) {
+    for (const [uid, owner] of existingUnitOwners.entries()) {
+      activeUnitOwners.set(uid, owner);
+    }
+  } else if (existingUnitOwners && typeof existingUnitOwners === 'object') {
+    for (const [uid, owner] of Object.entries(existingUnitOwners)) {
+      if (typeof owner === 'string') activeUnitOwners.set(uid, owner);
+    }
+  }
+  const existingSpecMap = new Map();
+  if (existingPackageSpecs instanceof Map) {
+    for (const [pid, spec] of existingPackageSpecs.entries()) {
+      existingSpecMap.set(pid, spec);
+    }
+  } else if (existingPackageSpecs && typeof existingPackageSpecs === 'object') {
+    for (const [pid, spec] of Object.entries(existingPackageSpecs)) {
+      if (spec && typeof spec === 'object') existingSpecMap.set(pid, spec);
+    }
+  }
   const droppedOptional = [];
   const loadOrder = [];
 
@@ -179,6 +221,13 @@ export async function resolveInstallClosure({
 
     if (visiting.has(pkgId)) {
       fail('DEPENDENCY_CONFLICT', `依赖闭包存在环：${pkgId}`);
+    }
+
+    if (pkgId !== intent.id) {
+      const installedSpec = existingSpecMap.get(pkgId);
+      if (installedSpec && (installedSpec.version !== body.version || installedSpec.manifestSha256 !== loaded.manifestRef.sha256)) {
+        fail('DEPENDENCY_CONFLICT', `扩展 ${pkgId}@${body.version} 与已安装版本 ${installedSpec.version} 冲突`);
+      }
     }
 
     const existing = resolvedNodes.get(pkgId);
@@ -207,6 +256,34 @@ export async function resolveInstallClosure({
 
     for (const dep of body.dependencies) {
       if (!dep.environments.includes(environment)) continue;
+
+      const depLookup = await lookupCatalogVersionRow(dep.id, dep.version);
+      if (!depLookup.row) {
+        if (dep.optional) {
+          droppedOptional.push({
+            id: dep.id,
+            version: dep.version,
+            reason: 'UNLISTED',
+          });
+          continue;
+        }
+        fail('HOST_REJECTED', `目录中不存在必需依赖：${dep.id}@${dep.version}`);
+      }
+      if (depLookup.row.manifest.sha256 !== dep.manifest.sha256 ||
+          depLookup.row.manifest.bytes !== dep.manifest.bytes) {
+        fail('HASH_MISMATCH', `依赖 ${dep.id}@${dep.version} 的清单引用与当前目录快照不符`);
+      }
+      if (depLookup.row.state !== 'listed') {
+        if (dep.optional) {
+          droppedOptional.push({
+            id: dep.id,
+            version: dep.version,
+            reason: 'YANKED',
+          });
+          continue;
+        }
+        fail('HOST_REJECTED', `必需依赖 ${dep.id}@${dep.version} 已被撤架（${depLookup.row.state}）`);
+      }
 
       const depLoaded = await loadAndVerifyManifest(dep.manifest, dep.id, dep.version);
       const depBody = depLoaded.manifest.signed;
