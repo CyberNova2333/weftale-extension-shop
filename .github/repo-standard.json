@@ -1,0 +1,29 @@
+{
+  "schemaVersion": "1.0.0",
+  "repository": "CyberNova2333/weftale-extension-shop",
+  "visibility": "public",
+  "category": "app",
+  "description": "weftale在线扩展商店，让你更方便地开发自己的作品。",
+  "topics": [
+    "astro",
+    "extension-store",
+    "javascript",
+    "plugin-marketplace",
+    "visual-novel",
+    "weftale"
+  ],
+  "homepage": "https://shop.weftale.cbnv.me/",
+  "license": "AGPL-3.0-only",
+  "readme": {
+    "primary": "zh-CN",
+    "languages": [
+      "zh-CN",
+      "en"
+    ]
+  },
+  "docsSite": null,
+  "workflows": {
+    "ci": ".github/workflows/pr-check.yml",
+    "docsPages": null
+  }
+}

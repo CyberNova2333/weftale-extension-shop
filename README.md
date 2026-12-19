@@ -72,7 +72,7 @@ node ./weftale-shop.mjs submit ./proposal.json
 
 ### 维护者与贡献者：完整仓库开发及稀疏浅克隆
 
-核心协议、CLI 与单元测试基于 **Node.js `>=26.14.0`**，无需安装任何第三方 npm 依赖；静态前端子包位于 [`site/`](site/)，使用 **pnpm `12.x`** 与 **Astro `7.4.14`**。如需克隆源码又想跳过全量提单历史，可使用稀疏浅克隆：
+核心协议、CLI 与单元测试基于 **Node.js `>=26.14.0`**，无需安装任何第三方 npm 依赖；静态前端子包位于 [`site/package.json`](site/package.json)，使用 **pnpm `12.x`** 与 **Astro `7.4.14`**。如需克隆源码又想跳过全量提单历史，可使用稀疏浅克隆：
 
 ```sh
 git clone --filter=blob:none --depth=1 --sparse https://github.com/CyberNova2333/weftale-extension-shop.git

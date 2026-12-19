@@ -72,7 +72,7 @@ Alternatively, drop your `proposal.json` into [Publish & Offline Validator](http
 
 ### For Maintainers & Contributors: Full Development & Sparse Shallow Clone
 
-The core protocol, installer, CLI, and unit tests run on **Node.js `>=26.14.0`** with zero third-party npm dependencies. The static storefront package lives in [`site/`](site/) and uses **pnpm `12.x`** with **Astro `7.4.14`**. To clone repo code while skipping historical extension submissions, use a sparse partial clone:
+The core protocol, installer, CLI, and unit tests run on **Node.js `>=26.14.0`** with zero third-party npm dependencies. The static storefront package lives in [`site/package.json`](site/package.json) and uses **pnpm `12.x`** with **Astro `7.4.14`**. To clone repo code while skipping historical extension submissions, use a sparse partial clone:
 
 ```sh
 git clone --filter=blob:none --depth=1 --sparse https://github.com/CyberNova2333/weftale-extension-shop.git
