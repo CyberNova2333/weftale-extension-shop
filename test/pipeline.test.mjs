@@ -845,5 +845,9 @@ describe('控制面与 GitHub Pages 发布管线', () => {
       assert.ok(yml.indexOf('deploy-pages:') < yml.indexOf('archive-ledger:'), `${name} deploy-pages 须先于 archive-ledger`);
       assert.match(yml, /archive-ledger:\s*\n(?:\s+[^\n]*\n)*?\s+needs:\s*deploy-pages\b/, `${name} archive-ledger 须依赖 deploy-pages`);
     }
+    // renew-metadata.yml 中 renew-catalog-if-due 可被跳过，下游作业必须显式判断直接前置成功以避免被传递跳过
+    assert.match(renewYml, /deploy-pages:\s*\n(?:\s+[^\n]*\n)*?\s+if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.assemble-and-gate\.result == 'success'\s*\}\}/);
+    assert.match(renewYml, /archive-ledger:\s*\n(?:\s+[^\n]*\n)*?\s+if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.deploy-pages\.result == 'success'\s*\}\}/);
+    assert.match(renewYml, /probe-live:\s*\n(?:\s+[^\n]*\n)*?\s+if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.archive-ledger\.result == 'success'\s*\}\}/);
   });
 });

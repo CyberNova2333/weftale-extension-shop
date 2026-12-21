@@ -106,7 +106,7 @@ jobs:
   assemble-and-gate:
     name: 验证不可变保留门禁并上传单次 Pages 工件
     needs: [check-and-fetch, renew-revocations, renew-catalog-if-due]
-    if: always() && needs.renew-revocations.result == 'success' && (needs.renew-catalog-if-due.result == 'success' || needs.renew-catalog-if-due.result == 'skipped')
+    if: ${{ !cancelled() && needs.renew-revocations.result == 'success' && (needs.renew-catalog-if-due.result == 'success' || needs.renew-catalog-if-due.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -141,6 +141,7 @@ jobs:
   deploy-pages:
     name: 合并原子部署 Pages
     needs: assemble-and-gate
+    if: ${{ !cancelled() && needs.assemble-and-gate.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment:
@@ -156,6 +157,7 @@ jobs:
   archive-ledger:
     name: 归档续签历史至月度账本
     needs: deploy-pages
+    if: ${{ !cancelled() && needs.deploy-pages.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -178,6 +180,7 @@ jobs:
   probe-live:
     name: 续签后跨 Origin 实网探活
     needs: archive-ledger
+    if: ${{ !cancelled() && needs.archive-ledger.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
