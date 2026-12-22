@@ -26,7 +26,7 @@ import {
   buildCatalogRelease, buildFastRevocation, readDistTree, verifyPreservationGate, writeDistTree,
 } from '../tools/pipeline/catalog-builder.mjs';
 import {
-  listAllReleases, loadRepoRevocationRules, selectLatestLedgerManifestAsset,
+  listAllReleases, loadRepoRevocationRules, selectLatestLedgerManifestAsset, selectLedgerUploadAssets,
 } from '../tools/pipeline/ci-stage.mjs';
 import {
   ensurePluginReleaseAndUploadAsset, uploadLedgerAssets,
@@ -901,5 +901,71 @@ describe('控制面与 GitHub Pages 发布管线', () => {
     // pr-check.yml 必须使用 --no-renames --no-copies -z 防止重命名绕过提单校验
     const prCheckYml = await readFile(resolve(REPO_ROOT, '.github/workflows/pr-check.yml'), 'utf8');
     assert.match(prCheckYml, /diff --no-renames --no-copies -z --name-status/);
+  });
+
+  it('性能向 Medium: archiveLedger 仅增量归档新增不可变对象，且 uploadLedgerAssets 并发复用并按长度快失败', async () => {
+    const oldBytes = new Uint8Array(Buffer.from('{"old":1}', 'utf8'));
+    const newBytes = new Uint8Array(Buffer.from('{"new":2}', 'utf8'));
+    const oldSha = sha256Digest(oldBytes);
+    const newSha = sha256Digest(newBytes);
+    const files = new Map([
+      ['v1/objects/sha256/old.json', oldBytes],
+      ['v1/objects/sha256/new.json', newBytes],
+    ]);
+    const prevLedger = {
+      immutableFiles: {
+        'v1/objects/sha256/old.json': { sha256: oldSha, bytes: oldBytes.length },
+      },
+    };
+    const nextLedger = {
+      immutableFiles: {
+        'v1/objects/sha256/old.json': { sha256: oldSha, bytes: oldBytes.length },
+        'v1/objects/sha256/new.json': { sha256: newSha, bytes: newBytes.length },
+      },
+    };
+    const delta = selectLedgerUploadAssets(nextLedger, files, prevLedger);
+    assert.deepEqual([...delta.keys()], ['v1__objects__sha256__new.json']);
+
+    // uploadLedgerAssets 并发幂等复核并按长度冲突快速失败（无需下载大文件）
+    const fetchMock = createMockGitHubApi();
+    const first = await uploadLedgerAssets({
+      repoSlug: 'test/repo',
+      token: 'tok',
+      utcIso: '2026-12-22T00:00:00Z',
+      assetsMap: new Map([
+        ['v1__a.json', '{"a":1}'],
+        ['v1__b.json', '{"b":2}'],
+        ['v1__c.json', '{"c":3}'],
+      ]),
+      fetchImpl: fetchMock,
+      concurrency: 3,
+    });
+    assert.deepEqual(first.uploaded, ['v1__a.json', 'v1__b.json', 'v1__c.json']);
+
+    const second = await uploadLedgerAssets({
+      repoSlug: 'test/repo',
+      token: 'tok',
+      utcIso: '2026-12-22T00:00:00Z',
+      assetsMap: new Map([
+        ['v1__a.json', '{"a":1}'],
+        ['v1__b.json', '{"b":2}'],
+        ['v1__d.json', '{"d":4}'],
+      ]),
+      fetchImpl: fetchMock,
+      concurrency: 3,
+    });
+    assert.deepEqual(second.reused, ['v1__a.json', 'v1__b.json']);
+    assert.deepEqual(second.uploaded, ['v1__d.json']);
+
+    await assert.rejects(
+      uploadLedgerAssets({
+        repoSlug: 'test/repo',
+        token: 'tok',
+        utcIso: '2026-12-22T00:00:00Z',
+        assetsMap: new Map([['v1__a.json', '{"a":123456}']]),
+        fetchImpl: fetchMock,
+      }),
+      err => err.code === 'ASSET_CONFLICT',
+    );
   });
 });

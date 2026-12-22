@@ -1,4 +1,10 @@
-import { canonicalize, parseStrictJSON, validateDocument } from '../../../src/protocol/index.mjs';
+import {
+  RegistryError,
+  canonicalize,
+  parseStrictJSON,
+  validateDocument,
+  verifyReference,
+} from '../../../src/protocol/index.mjs';
 import { MESSAGES, type Locale } from '../lib/i18n';
 import {
   DEFAULT_WEB_HOST,
@@ -8,6 +14,7 @@ import {
   validateWebHostOrigin,
 } from '../lib/handoff.mjs';
 import { matchRevocation } from '../lib/revocation-match.mjs';
+import { verifyDetailAgainstLiveCatalog } from '../lib/detail-verify.mjs';
 import type { LiveVerificationState } from './live-verify';
 
 interface DetailVersionRecord {
@@ -104,6 +111,10 @@ function initPkgHandoff(): void {
   hostInput.value = currentHost;
 
   let liveState: LiveVerificationState | undefined = window.__weftaleLiveState;
+  let checkedDirectorySha: string | null = null;
+  let detailCheckSeq = 0;
+  let detailCheckStatus: 'idle' | 'checking' | 'verified' | 'error' = 'idle';
+  let detailVersionChecks = new Map<string, { matched: boolean; state?: 'listed' | 'yanked'; yankedReason?: string | null; reason?: string }>();
   let heldChallenge: {
     requestId: string;
     challenge: string;
@@ -111,6 +122,66 @@ function initPkgHandoff(): void {
     receivedAt: number;
   } | null = null;
   let hostFeedbackState: { kind: 'info' | 'danger'; text: string } | null = null;
+
+  async function fetchVerifiedJson(ref: { sha256: string; bytes: number }, kind: string): Promise<any> {
+    const hex = ref.sha256.slice(7);
+    const res = await fetch(`/v1/objects/sha256/${hex}.json`, {
+      mode: 'cors',
+      credentials: 'omit',
+      cache: 'force-cache',
+      redirect: 'error',
+    });
+    if (!res.ok) {
+      throw new RegistryError('NETWORK_ERROR', `HTTP ${res.status} fetching ${kind}`);
+    }
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    await verifyReference(bytes, ref);
+    const doc = parseStrictJSON(bytes, { canonical: true, maxBytes: Math.max(ref.bytes, 1024) });
+    validateDocument(doc, { kind });
+    return doc;
+  }
+
+  function triggerDetailLiveCheck(): void {
+    const dirRef = liveState?.status === 'verified' ? liveState.directoryRef : undefined;
+    if (!dirRef?.sha256) {
+      checkedDirectorySha = null;
+      detailCheckStatus = 'idle';
+      detailVersionChecks = new Map();
+      return;
+    }
+    if (checkedDirectorySha === dirRef.sha256 && (detailCheckStatus === 'checking' || detailCheckStatus === 'verified')) {
+      return;
+    }
+    checkedDirectorySha = dirRef.sha256;
+    detailCheckStatus = 'checking';
+    const seq = ++detailCheckSeq;
+    void verifyDetailAgainstLiveCatalog({
+      pkgId: data.id,
+      versions: data.versions,
+      directoryRef: dirRef,
+      fetchVerifiedJson,
+    }).then(
+      res => {
+        if (seq !== detailCheckSeq) return;
+        detailVersionChecks = res.byVersion;
+        for (const verRec of data.versions) {
+          const check = res.byVersion.get(verRec.version);
+          if (check?.matched && check.state) {
+            verRec.state = check.state;
+            verRec.yankedReason = check.yankedReason ?? null;
+          }
+        }
+        detailCheckStatus = 'verified';
+        refreshView();
+      },
+      () => {
+        if (seq !== detailCheckSeq) return;
+        detailCheckStatus = 'error';
+        detailVersionChecks = new Map();
+        refreshView();
+      },
+    );
+  }
 
   function activeRevocationsFor(verRec: DetailVersionRecord): any[] {
     if (liveState?.status === 'verified' && Array.isArray(liveState.revocationList?.entries)) {
@@ -194,6 +265,11 @@ function initPkgHandoff(): void {
     const isRevoked = revs.length > 0;
     const isVerifiedLive = liveState?.status === 'verified';
     const isBlockedHard = liveState?.status === 'expired' || liveState?.status === 'invalid';
+    const detailCheck = detailVersionChecks.get(verRec.version);
+    const isDetailMismatch =
+      isVerifiedLive &&
+      (detailCheckStatus === 'error' || (detailCheckStatus === 'verified' && detailCheck?.matched !== true));
+    const isDetailReady = !isVerifiedLive || (detailCheckStatus === 'verified' && detailCheck?.matched === true);
 
     if (revokedBanner && revokedDetails) {
       revokedBanner.hidden = !isRevoked;
@@ -231,17 +307,17 @@ function initPkgHandoff(): void {
       return;
     }
 
-    if (isBlockedHard) {
+    if (isBlockedHard || isDetailMismatch) {
       guardBanner!.className = 'alert-box alert-danger';
       guardBanner!.hidden = false;
-      guardBanner!.textContent = t.detail.unverifiedDisableReason;
+      guardBanner!.textContent = isDetailMismatch ? t.detail.liveMismatchReason : t.detail.unverifiedDisableReason;
       setAnchorState(webBtn, null);
       setAnchorState(dlBtn, null);
       setAnchorState(desktopBtn, null);
       return;
     }
 
-    if (!isVerifiedLive) {
+    if (!isVerifiedLive || !isDetailReady) {
       guardBanner!.className = 'alert-box alert-warning';
       guardBanner!.hidden = false;
       guardBanner!.textContent = t.detail.unverifiedDisableReason;
@@ -340,6 +416,7 @@ function initPkgHandoff(): void {
 
   window.addEventListener('weftale:live-verified', (event: Event) => {
     liveState = (event as CustomEvent).detail as LiveVerificationState;
+    triggerDetailLiveCheck();
     refreshView();
   });
 
@@ -402,7 +479,14 @@ function initPkgHandoff(): void {
     const verRec = data.versions.find(v => v.version === versionSelect.value) ?? data.versions[0];
     if (!verRec) return;
     const revs = activeRevocationsFor(verRec);
-    if (liveState?.status !== 'verified' || revs.length > 0 || !verRec.environments.includes('browser')) {
+    const detailCheck = detailVersionChecks.get(verRec.version);
+    if (
+      liveState?.status !== 'verified' ||
+      detailCheckStatus !== 'verified' ||
+      detailCheck?.matched !== true ||
+      revs.length > 0 ||
+      !verRec.environments.includes('browser')
+    ) {
       event.preventDefault();
       return;
     }
@@ -437,6 +521,7 @@ function initPkgHandoff(): void {
     }
   });
 
+  triggerDetailLiveCheck();
   refreshView();
 }
 

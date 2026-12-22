@@ -145,6 +145,21 @@ export async function ensurePluginReleaseAndUploadAsset({
   };
 }
 
+async function runWithConcurrency(items, limit, worker) {
+  const results = new Array(items.length);
+  let cursor = 0;
+  const workerCount = Math.max(1, Math.min(limit, items.length));
+  await Promise.all(
+    Array.from({ length: workerCount }, async () => {
+      while (cursor < items.length) {
+        const idx = cursor++;
+        results[idx] = await worker(items[idx], idx);
+      }
+    }),
+  );
+  return results;
+}
+
 export async function uploadLedgerAssets({
   repoSlug,
   token,
@@ -153,6 +168,7 @@ export async function uploadLedgerAssets({
   fetchImpl = globalThis.fetch,
   apiBaseUrl = 'https://api.github.com',
   splitThreshold = 900,
+  concurrency = 6,
 }) {
   const entries = assetsMap instanceof Map ? [...assetsMap.entries()] : Object.entries(assetsMap);
   let part = 1;
@@ -174,8 +190,8 @@ export async function uploadLedgerAssets({
   }
 
   const existingByName = new Map((release.assets ?? []).map(a => [a.name, a]));
-  const uploaded = [];
-  const reused = [];
+  const toVerify = [];
+  const toUpload = [];
   for (const [assetName, raw] of entries) {
     const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(Buffer.from(raw, 'utf8'));
     const expectedSha = sha256Digest(bytes);
@@ -185,13 +201,24 @@ export async function uploadLedgerAssets({
         // 账本汇总指针由每次发布推进；若同名仅作不可变归档检查应使用带序号名 `ledger-manifest-<cat>-<rev>.json`。
         fail('ASSET_CONFLICT', '不可变 Release 账本不得覆盖无序号的 ledger-manifest.json');
       }
-      const readback = await downloadAssetBytes(existing, token, fetchImpl);
-      if (readback.byteLength !== bytes.byteLength || sha256Digest(readback) !== expectedSha) {
-        fail('ASSET_CONFLICT', `账本资产冲突：${assetName} 与既有不可变记录不同`);
+      if (existing.size !== undefined && existing.size !== bytes.byteLength) {
+        fail('ASSET_CONFLICT', `账本资产冲突：${assetName} 与既有不可变记录长度不同`);
       }
-      reused.push(assetName);
-      continue;
+      toVerify.push({ assetName, bytes, expectedSha, existing });
+    } else {
+      toUpload.push({ assetName, bytes });
     }
+  }
+
+  const reused = await runWithConcurrency(toVerify, concurrency, async ({ assetName, bytes, expectedSha, existing }) => {
+    const readback = await downloadAssetBytes(existing, token, fetchImpl);
+    if (readback.byteLength !== bytes.byteLength || sha256Digest(readback) !== expectedSha) {
+      fail('ASSET_CONFLICT', `账本资产冲突：${assetName} 与既有不可变记录不同`);
+    }
+    return assetName;
+  });
+
+  const uploaded = await runWithConcurrency(toUpload, Math.min(concurrency, 4), async ({ assetName, bytes }) => {
     await uploadSingleAsset({
       release,
       token,
@@ -200,7 +227,8 @@ export async function uploadLedgerAssets({
       contentType: 'application/json',
       fetchImpl,
     });
-    uploaded.push(assetName);
-  }
+    return assetName;
+  });
+
   return { tag: release.tag_name, uploaded, reused };
 }

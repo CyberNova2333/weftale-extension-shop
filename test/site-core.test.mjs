@@ -8,8 +8,12 @@ import { acceptCatalogHead, acceptRevocationList, verifyManifest, verifyRoot } f
 import { nodeVerifyFallback, publicKeyDescriptor, sha256Digest, signRegistryBody } from '../src/cli/crypto.mjs';
 import { canonicalize } from '../src/protocol/json.mjs';
 import {
-  filterAndRankCards, matchesFilters, normalizeSearchText, scoreCard, tokenizeText,
+  filterAndRankCards, matchesFilters, mergeScoredLists, normalizeSearchText,
+  prepareCardIndex, prepareSearchPlan, scoreCard, scoreIndexedCards, tokenizeText,
 } from '../site/src/lib/search-core.mjs';
+import {
+  findDirectoryPageForPackage, reconcileDetailVersions, verifyDetailAgainstLiveCatalog,
+} from '../site/src/lib/detail-verify.mjs';
 import { highestExecutionTier, matchRevocation } from '../site/src/lib/revocation-match.mjs';
 import {
   DEFAULT_WEB_HOST, buildDesktopDeepLink, buildReleaseDownloadUrl, buildWebInstallUrl, validateWebHostOrigin,
@@ -106,6 +110,84 @@ describe('Phase 2 pure search-core', () => {
     assert.equal(matchesFilters(sampleCards[3], { includeUnlisted: false }, 'legacy.retired-pack'), true);
     assert.equal(matchesFilters(sampleCards[3], { includeUnlisted: true }, ''), true);
     assert.ok(scoreCard(sampleCards[3], 'legacy.retired-pack') >= 10000);
+  });
+
+  it('produces identical ranking via incremental indexed shard scoring + linear two-way merge', () => {
+    const shards = [
+      [sampleCards[0], sampleCards[2]].map(prepareCardIndex),
+      [sampleCards[1], sampleCards[3]].map(prepareCardIndex),
+    ];
+    for (const opts of [
+      { query: 'amber', filters: {} },
+      { query: '皮肤', filters: { categories: ['theme', 'story'] } },
+      { query: '', filters: { includeUnlisted: true } },
+      { query: 'legacy.retired-pack', filters: { includeUnlisted: false } },
+    ]) {
+      const plan = prepareSearchPlan(opts);
+      let acc = [];
+      for (const shard of shards) {
+        acc = mergeScoredLists(acc, scoreIndexedCards(shard, plan));
+      }
+      assert.deepEqual(
+        acc.map(x => x.card.id),
+        filterAndRankCards(sampleCards, opts).map(c => c.id),
+      );
+    }
+  });
+
+  it('cross-checks static detail versions against live verified catalog-directory/page/detail', async () => {
+    const dirRef = { sha256: 'sha256:' + '1'.repeat(64), bytes: 120 };
+    const page1Ref = { sha256: 'sha256:' + '2'.repeat(64), bytes: 120 };
+    const page2Ref = { sha256: 'sha256:' + '3'.repeat(64), bytes: 120 };
+    const detailRef = { sha256: 'sha256:' + '4'.repeat(64), bytes: 120 };
+    const goodSha = 'sha256:' + 'a'.repeat(64);
+    const tamperedSha = 'sha256:' + 'b'.repeat(64);
+
+    const fetchedKinds = [];
+    const store = new Map([
+      [dirRef.sha256, {
+        pages: [
+          { firstId: 'alpha.one', lastId: 'alpha.zzz', page: page1Ref },
+          { firstId: 'atelier.amber-folio', lastId: 'studio.desktop-bridge', page: page2Ref },
+        ],
+      }],
+      [page2Ref.sha256, { items: [{ id: 'atelier.amber-folio', detail: detailRef }] }],
+      [detailRef.sha256, {
+        id: 'atelier.amber-folio',
+        versions: [
+          { version: '1.2.0', state: 'yanked', reason: 'superseded', manifest: { sha256: goodSha, bytes: 100 } },
+          { version: '1.1.0', state: 'listed', manifest: { sha256: goodSha, bytes: 100 } },
+        ],
+      }],
+    ]);
+    const fetchVerifiedJson = async (ref, kind) => {
+      fetchedKinds.push(`${kind}:${ref.sha256.slice(7, 10)}`);
+      const doc = store.get(ref.sha256);
+      if (!doc) throw new Error(`unexpected fetch ${ref.sha256}`);
+      return doc;
+    };
+
+    // Binary search skips page1Ref and only fetches page2Ref + detailRef
+    assert.equal(findDirectoryPageForPackage(store.get(dirRef.sha256).pages, 'atelier.amber-folio').page.sha256, page2Ref.sha256);
+
+    const res = await verifyDetailAgainstLiveCatalog({
+      pkgId: 'atelier.amber-folio',
+      versions: [
+        { version: '1.2.0', manifestSha256: goodSha },
+        { version: '1.1.0', manifestSha256: tamperedSha },
+        { version: '0.9.0', manifestSha256: goodSha },
+      ],
+      directoryRef: dirRef,
+      fetchVerifiedJson,
+    });
+    assert.deepEqual(fetchedKinds, ['catalog-directory:111', 'catalog-page:333', 'catalog-detail:444']);
+    assert.equal(res.status, 'mismatch');
+    assert.deepEqual(res.byVersion.get('1.2.0'), { matched: true, state: 'yanked', yankedReason: 'superseded' });
+    assert.deepEqual(res.byVersion.get('1.1.0'), { matched: false, reason: 'MANIFEST_SHA256_MISMATCH' });
+    assert.deepEqual(res.byVersion.get('0.9.0'), { matched: false, reason: 'VERSION_MISSING_IN_LIVE' });
+
+    const okRec = reconcileDetailVersions([{ version: '1.2.0', manifestSha256: goodSha }], store.get(detailRef.sha256));
+    assert.equal(okRec.status, 'matched');
   });
 });
 

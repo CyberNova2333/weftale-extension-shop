@@ -4,7 +4,12 @@ import {
   validateDocument,
   verifyReference,
 } from '../../../src/protocol/index.mjs';
-import { filterAndRankCards } from '../lib/search-core.mjs';
+import {
+  mergeScoredLists,
+  prepareCardIndex,
+  prepareSearchPlan,
+  scoreIndexedCards,
+} from '../lib/search-core.mjs';
 
 interface SearchRequestMessage {
   type: 'search';
@@ -20,9 +25,10 @@ interface SearchRequestMessage {
   };
 }
 
-const pageCache = new Map<string, any[]>();
+const pageCache = new Map<string, ReturnType<typeof prepareCardIndex>[]>();
 const directoryCache = new Map<string, { pages: { page: { sha256: string; bytes: number } }[] }>();
 let activeRequestId = 0;
+const PROGRESS_EMIT_INTERVAL_MS = 80;
 
 async function fetchVerifiedJson(ref: { sha256: string; bytes: number }, kind: string): Promise<any> {
   const hex = ref.sha256.slice(7);
@@ -72,31 +78,37 @@ self.addEventListener('message', async (event: MessageEvent<SearchRequestMessage
       return;
     }
 
-    const collected: any[] = [];
+    const plan = prepareSearchPlan({ query: msg.query, filters: msg.filters });
+    let accumulated: { card: any; score: number }[] = [];
+    let lastEmitAt = performance.now();
+
     for (let i = 0; i < totalShards; i++) {
       if (activeRequestId !== reqId) return;
       const pageRef = dirDoc.pages[i].page;
-      let items = pageCache.get(pageRef.sha256);
-      if (!items) {
+      let indexed = pageCache.get(pageRef.sha256);
+      if (!indexed) {
         const pageDoc = await fetchVerifiedJson(pageRef, 'catalog-page');
-        items = pageDoc.items;
-        pageCache.set(pageRef.sha256, items);
+        indexed = pageDoc.items.map(prepareCardIndex);
+        pageCache.set(pageRef.sha256, indexed);
       }
-      collected.push(...items);
-
       if (activeRequestId !== reqId) return;
-      const ranked = filterAndRankCards(collected, {
-        query: msg.query,
-        filters: msg.filters,
-      });
-      self.postMessage({
-        type: 'progress',
-        requestId: reqId,
-        scannedShards: i + 1,
-        totalShards,
-        items: ranked,
-        complete: i + 1 === totalShards,
-      });
+
+      const shardScored = scoreIndexedCards(indexed, plan);
+      accumulated = mergeScoredLists(accumulated, shardScored);
+
+      const isFinal = i + 1 === totalShards;
+      const now = performance.now();
+      if (isFinal || now - lastEmitAt >= PROGRESS_EMIT_INTERVAL_MS) {
+        lastEmitAt = now;
+        self.postMessage({
+          type: 'progress',
+          requestId: reqId,
+          scannedShards: i + 1,
+          totalShards,
+          items: accumulated.map(item => item.card),
+          complete: isFinal,
+        });
+      }
     }
   } catch (err) {
     if (activeRequestId !== reqId) return;

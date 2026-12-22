@@ -214,6 +214,7 @@ export interface ShopMessages {
     revokedDisableReason: string;
     yankedNotice: string;
     unverifiedDisableReason: string;
+    liveMismatchReason: string;
     hostUnwiredNotice: string;
     challengeAwaiting: string;
     challengeInstalled: string;
@@ -508,6 +509,7 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
       revokedDisableReason: '当前选中版本命中实时吊销规则，安装与下载入口已立即锁定。',
       yankedNotice: '当前选中版本已被作者撤架（不再推荐新装，建议升级至最新在架版本）。',
       unverifiedDisableReason: '页面尚未完成实时客户端 ML-DSA-65 验签，已阻止在线一键交接；如确认使用请手工核验下方 SHA-256 与 Release 下载文件。',
+      liveMismatchReason: '详情页静态元数据与实时已验签目录摘要不符或该版本已下线，已锁定全部安装与下载入口；请刷新页面重试。',
       hostUnwiredNotice: '外部交接仅发送定位意图，不含任何自动授权票据；实际闭环激活须经宿主信任界面确认（若所用宿主版本尚未接入商店入口，请先下载 ZIP 手动审核导入）。',
       challengeAwaiting: '已通过跨文档挑战将安装意图送达 Weftale 宿主，请在宿主受信界面中复核并确认本次操作。',
       challengeInstalled: 'Weftale 宿主已确认该扩展安装/激活完成。',
@@ -805,6 +807,7 @@ export const MESSAGES: Record<Locale, ShopMessages> = {
       revokedDisableReason: 'The selected version matches an active security revocation rule; install and download actions are locked.',
       yankedNotice: 'The selected version has been yanked by its author and is not recommended for new installs.',
       unverifiedDisableReason: 'Live client ML-DSA-65 verification did not complete; online one-click handoff is disabled. Inspect checksums manually before offline import.',
+      liveMismatchReason: 'Static detail metadata does not match the live verified catalog digest (or this version is no longer listed); install and download actions are locked. Refresh the page and retry.',
       hostUnwiredNotice: 'Cross-origin navigation transmits target coordinates only (zero pre-authorization). Activation always requires confirmation in your trusted Weftale host.',
       challengeAwaiting: 'Install intent submitted via host challenge; review and confirm inside your Weftale host.',
       challengeInstalled: 'Weftale host reported installation completed.',

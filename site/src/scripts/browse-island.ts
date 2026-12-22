@@ -221,6 +221,8 @@ function initBrowseIsland(): void {
 
   let directoryRef = window.__weftaleLiveState?.directoryRef ?? shopBoot.directoryRef;
   let requestId = 0;
+  let inputDebounceTimer: ReturnType<typeof setTimeout> | null = null;
+  const INPUT_DEBOUNCE_MS = 150;
 
   let worker: Worker | null = null;
   try {
@@ -384,7 +386,15 @@ function initBrowseIsland(): void {
     emptyEl!.hidden = !(complete && sorted.length === 0);
   }
 
+  function cancelPendingInputDebounce(): void {
+    if (inputDebounceTimer !== null) {
+      clearTimeout(inputDebounceTimer);
+      inputDebounceTimer = null;
+    }
+  }
+
   function triggerSearch(): void {
+    cancelPendingInputDebounce();
     syncKindTabs();
     syncViewMode();
     syncActiveFilterChips();
@@ -405,6 +415,14 @@ function initBrowseIsland(): void {
 
     const fallback = filterAndRankCards(boot.initialCards, opts);
     paintCards(fallback, 1, 1, true);
+  }
+
+  function scheduleDebouncedSearch(): void {
+    cancelPendingInputDebounce();
+    inputDebounceTimer = setTimeout(() => {
+      inputDebounceTimer = null;
+      triggerSearch();
+    }, INPUT_DEBOUNCE_MS);
   }
 
   function resetAllFilters(): void {
@@ -464,7 +482,10 @@ function initBrowseIsland(): void {
     syncUrlQuery();
   });
 
-  queryInput.addEventListener('input', triggerSearch);
+  queryInput.addEventListener('input', scheduleDebouncedSearch);
+  queryInput.addEventListener('keydown', (event: KeyboardEvent) => {
+    if (event.key === 'Enter') triggerSearch();
+  });
   includeUnlistedInput?.addEventListener('change', triggerSearch);
 
   for (const box of document.querySelectorAll<HTMLInputElement>(

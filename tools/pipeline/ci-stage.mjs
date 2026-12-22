@@ -434,22 +434,35 @@ export async function fetchStateCmd(opts) {
       }
       previousLedger = await mRes.json();
     }
+    const toFetch = [];
+    const seenRelPaths = new Set();
     for (const rel of ledgerRels) {
       for (const asset of rel.assets ?? []) {
         if (asset.name.startsWith('v1__')) {
           const relPath = asset.name.replaceAll('__', '/');
-          if (!existingFiles.has(relPath)) {
-            const aRes = await fetchImpl(asset.url, {
-              headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' },
-            });
-            if (!aRes.ok) {
-              fail('GITHUB_API_ERROR', `读取不可变账本资产失败 (${aRes.status}): ${asset.name}`);
-            }
-            existingFiles.set(relPath, new Uint8Array(await aRes.arrayBuffer()));
+          if (!seenRelPaths.has(relPath)) {
+            seenRelPaths.add(relPath);
+            toFetch.push({ relPath, asset });
           }
         }
       }
     }
+    let fetchCursor = 0;
+    const workerCount = Math.min(6, toFetch.length);
+    await Promise.all(
+      Array.from({ length: workerCount }, async () => {
+        while (fetchCursor < toFetch.length) {
+          const { relPath, asset } = toFetch[fetchCursor++];
+          const aRes = await fetchImpl(asset.url, {
+            headers: { Authorization: `Bearer ${token}`, Accept: 'application/octet-stream' },
+          });
+          if (!aRes.ok) {
+            fail('GITHUB_API_ERROR', `读取不可变账本资产失败 (${aRes.status}): ${asset.name}`);
+          }
+          existingFiles.set(relPath, new Uint8Array(await aRes.arrayBuffer()));
+        }
+      }),
+    );
 
     // 优先还原 prebuilt Astro 静态前端，以免 fast-revoke / renew-metadata 丢失前端页面
     if (previousLedger?.siteBundle?.assetName) {
@@ -643,19 +656,39 @@ async function mergeSiteCmd(opts) {
   return mergeSiteIntoDist({ workDir: opts['work-dir'], siteDistDir: opts['site-dist'] });
 }
 
+/**
+ * 增量筛选本次需要写入月度账本的新增不可变资产，跳过已在 previousLedger 中以完全一致摘要归档的历史文件，
+ * 避免随历史对象累积而在每次发版时全量串行重验历史资产导致 CI 超时。
+ */
+export function selectLedgerUploadAssets(nextLedger, files, previousLedger = null) {
+  const prevImm = previousLedger?.immutableFiles ?? {};
+  const uploadMap = new Map();
+  for (const [relPath, meta] of Object.entries(nextLedger.immutableFiles ?? {})) {
+    const prev = prevImm[relPath];
+    if (prev && prev.sha256 === meta?.sha256 && prev.bytes === meta?.bytes) {
+      continue;
+    }
+    const bytes = files.get(relPath);
+    if (bytes) uploadMap.set(relPath.replaceAll('/', '__'), bytes);
+  }
+  return uploadMap;
+}
+
 async function archiveLedgerCmd(opts) {
   const workDir = resolve(opts['work-dir']);
   const repoSlug = opts.repo ?? process.env.GITHUB_REPOSITORY;
   const token = process.env.GH_TOKEN ?? process.env.GITHUB_TOKEN;
   if (!repoSlug || !token) fail('CONFIG_MISSING', '缺少仓库标识或 GitHub 令牌');
   const nextLedger = JSON.parse(await readFile(join(workDir, 'next-ledger.json'), 'utf8'));
-  const files = await readDistTree(join(workDir, 'dist'));
-  const uploadMap = new Map();
-  for (const relPath of Object.keys(nextLedger.immutableFiles ?? {})) {
-    const bytes = files.get(relPath);
-    if (bytes) uploadMap.set(relPath.replaceAll('/', '__'), bytes);
+  let previousLedger = null;
+  try {
+    previousLedger = JSON.parse(await readFile(join(workDir, 'previous-ledger.json'), 'utf8'));
+  } catch {
+    previousLedger = null;
   }
-  if (nextLedger.siteBundle?.assetName) {
+  const files = await readDistTree(join(workDir, 'dist'));
+  const uploadMap = selectLedgerUploadAssets(nextLedger, files, previousLedger);
+  if (nextLedger.siteBundle?.assetName && nextLedger.siteBundle.sha256 !== previousLedger?.siteBundle?.sha256) {
     try {
       const bundleBytes = new Uint8Array(await readFile(join(workDir, nextLedger.siteBundle.assetName)));
       uploadMap.set(nextLedger.siteBundle.assetName, bundleBytes);
