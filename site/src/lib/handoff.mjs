@@ -2,6 +2,29 @@ export const DEFAULT_WEB_HOST = 'https://weftale.cbnv.me';
 export const DEFAULT_REPO_SLUG = 'CyberNova2333/weftale-extension-shop';
 export const HOST_STORAGE_KEY = 'weftale-shop-host-origin';
 const REGISTRY_ID = 'weftale.official';
+const STABLE_ID_RE = /^(?:[a-z0-9]+(?:-[a-z0-9]+)*\.)+[a-z0-9]+(?:-[a-z0-9]+)*$/;
+const REPO_SLUG_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,38}\/[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
+const SHA256_DIGEST_RE = /^sha256:[0-9a-f]{64}$/;
+
+function assertStableId(raw) {
+  const id = String(raw ?? '');
+  if (id.length < 3 || id.length > 128 || !STABLE_ID_RE.test(id)) {
+    throw new Error('EXTENSION_ID_INVALID');
+  }
+  return id;
+}
+
+function assertRepoSlug(raw) {
+  const slug = String(raw || DEFAULT_REPO_SLUG).replace(/^\/+|\/+$/g, '');
+  if (!REPO_SLUG_RE.test(slug)) {
+    throw new Error('REPO_SLUG_INVALID');
+  }
+  const [owner, repo] = slug.split('/');
+  if (owner === '.' || owner === '..' || repo === '.' || repo === '..' || owner.includes('..') || repo.includes('..')) {
+    throw new Error('REPO_SLUG_INVALID');
+  }
+  return slug;
+}
 
 /**
  * 校验并返回纯净的 HTTPS Weftale Web 宿主 Origin（拒绝凭据、非根路径、查询与片段）。
@@ -33,14 +56,23 @@ export function validateWebHostOrigin(raw) {
 }
 
 function buildIntentParams({ id, version, manifestSha256 }) {
+  const validId = assertStableId(id);
+  const validVersion = String(version ?? '').trim();
+  if (!validVersion || /[\u0000-\u0020\u007f]/.test(validVersion)) {
+    throw new Error('EXTENSION_VERSION_INVALID');
+  }
   const parts = [
     'v=1',
     `registry=${encodeURIComponent(REGISTRY_ID)}`,
-    `id=${encodeURIComponent(String(id ?? ''))}`,
-    `version=${encodeURIComponent(String(version ?? ''))}`,
+    `id=${encodeURIComponent(validId)}`,
+    `version=${encodeURIComponent(validVersion)}`,
   ];
-  if (manifestSha256) {
-    parts.push(`manifestSha256=${encodeURIComponent(String(manifestSha256))}`);
+  if (manifestSha256 !== undefined && manifestSha256 !== null && manifestSha256 !== '') {
+    const sha = String(manifestSha256);
+    if (!SHA256_DIGEST_RE.test(sha)) {
+      throw new Error('MANIFEST_SHA256_INVALID');
+    }
+    parts.push(`manifestSha256=${encodeURIComponent(sha)}`);
   }
   return parts.join('&');
 }
@@ -64,11 +96,12 @@ export function buildDesktopDeepLink(intent) {
  * 生成单插件独立 GitHub Release 中的内容寻址 ZIP 下载链接。
  */
 export function buildReleaseDownloadUrl(repoSlug, id, artifactSha256) {
-  const slug = String(repoSlug || DEFAULT_REPO_SLUG).replace(/^\/+|\/+$/g, '');
+  const slug = assertRepoSlug(repoSlug);
+  const validId = assertStableId(id);
   const sha = String(artifactSha256 ?? '');
   const hex = sha.startsWith('sha256:') ? sha.slice(7) : sha;
   if (!/^[0-9a-f]{64}$/.test(hex)) {
     throw new Error('ARTIFACT_SHA256_INVALID');
   }
-  return `https://github.com/${slug}/releases/download/ext-${encodeURIComponent(id)}-release/${hex}.zip`;
+  return `https://github.com/${slug}/releases/download/ext-${encodeURIComponent(validId)}-release/${hex}.zip`;
 }

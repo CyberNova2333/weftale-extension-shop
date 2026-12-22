@@ -50,17 +50,30 @@ function assertUniqueStrings(value, label, min = 0) {
   return value;
 }
 
+const FORBIDDEN_DISPLAY_CHARS = /[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Zl}\p{Zp}]/u;
+
+function assertSafeDisplayText(value, label) {
+  if (typeof value !== 'string' || !value) fail('PACK_INVALID', `${label} 缺失`);
+  const normalized = value.normalize('NFC');
+  if (normalized !== normalized.trim() || FORBIDDEN_DISPLAY_CHARS.test(normalized)) {
+    fail('PACK_POLICY_REJECTED', `${label} 包含非法首尾空白、Bidi、零宽或控制字符`);
+  }
+}
+
 function scanCodeSource(entryPath, sourceText, environments) {
   const findings = [];
-  if (/\bimport\s*\(\s*['"`]https?:\/\//i.test(sourceText)) {
-    fail('PACK_POLICY_REJECTED', `代码入口 ${entryPath} 存在远程动态 import，商店禁止远程加载未固定代码`);
+  if (/(?:from\s+|import\s*\(\s*)['"`](?:https?:|data:|blob:)/i.test(sourceText)) {
+    fail('PACK_POLICY_REJECTED', `代码入口 ${entryPath} 存在远程或内联 URL import，商店禁止加载未固定代码`);
   }
   if (environments.includes('browser') &&
       /(?:from\s+|import\s*\(\s*|require\s*\(\s*)['"`](?:node:|@tauri-apps\/)/.test(sourceText)) {
     fail('PACK_COMPAT_REJECTED', `声明支持 browser 的代码入口 ${entryPath} 引用了 node: 或 @tauri-apps/ 模块`);
   }
-  if (/\beval\s*\(|new\s+Function\b/.test(sourceText)) {
-    findings.push({ level: 'review', code: 'DYNAMIC_CODE_SYNTAX', path: entryPath, message: '检测到 eval 或 new Function，须人工代码审核' });
+  if (/\bimport\s*\(\s*(?!['"`])/.test(sourceText)) {
+    findings.push({ level: 'review', code: 'DYNAMIC_IMPORT_SYNTAX', path: entryPath, message: '检测到非常量动态 import()，须人工代码审核' });
+  }
+  if (/\beval\s*\(|new\s+Function\b|\(\s*0\s*,\s*eval\s*\)|\bconstructor\s*(?:\.\s*constructor|\[\s*['"`]constructor['"`]\s*\])|\[['"`]eval['"`]\]/.test(sourceText)) {
+    findings.push({ level: 'review', code: 'DYNAMIC_CODE_SYNTAX', path: entryPath, message: '检测到直接或间接动态代码执行语法，须人工代码审核' });
   }
   return findings;
 }
@@ -82,8 +95,8 @@ function inspectSingleUnit(unitFiles, dir, expectedOuter, options) {
   assertValidId(pack.id, `单元 (${dir}).id`);
   if (typeof pack.version !== 'string') fail('PACK_INVALID', `单元 (${dir}) 缺少 version`);
   parseVersion(pack.version);
-  if (typeof pack.name !== 'string' || !pack.name) fail('PACK_INVALID', `单元 (${dir}) 缺少 name`);
-  if (typeof pack.publisher !== 'string' || !pack.publisher) fail('PACK_INVALID', `单元 (${dir}) 缺少 publisher`);
+  assertSafeDisplayText(pack.name, `单元 (${dir}).name`);
+  assertSafeDisplayText(pack.publisher, `单元 (${dir}).publisher`);
   if (!UNIT_KINDS.includes(pack.kind)) fail('PACK_INVALID', `单元 (${dir}) kind 不合法: ${pack.kind}`);
 
   if (expectedOuter) {

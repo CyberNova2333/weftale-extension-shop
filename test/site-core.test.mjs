@@ -229,6 +229,14 @@ describe('Phase 2 handoff URL & Release builder', () => {
       buildReleaseDownloadUrl('CyberNova2333/weftale-extension-shop', 'atelier.amber-folio', 'sha256:' + 'f'.repeat(64)),
       `https://github.com/CyberNova2333/weftale-extension-shop/releases/download/ext-atelier.amber-folio-release/${'f'.repeat(64)}.zip`,
     );
+
+    // 拒绝非法 repoSlug、非稳定扩展 ID 与畸形 manifestSha256
+    assert.throws(() => buildReleaseDownloadUrl('../evil/repo', 'atelier.amber-folio', 'sha256:' + 'f'.repeat(64)), /REPO_SLUG_INVALID/);
+    assert.throws(() => buildReleaseDownloadUrl('owner/..', 'atelier.amber-folio', 'sha256:' + 'f'.repeat(64)), /REPO_SLUG_INVALID/);
+    assert.throws(() => buildReleaseDownloadUrl('owner/repo/extra', 'atelier.amber-folio', 'sha256:' + 'f'.repeat(64)), /REPO_SLUG_INVALID/);
+    assert.throws(() => buildReleaseDownloadUrl('CyberNova2333/weftale-extension-shop', '../bad', 'sha256:' + 'f'.repeat(64)), /EXTENSION_ID_INVALID/);
+    assert.throws(() => buildWebInstallUrl('https://weftale.cbnv.me', { id: 'bad id', version: '1.0.0' }), /EXTENSION_ID_INVALID/);
+    assert.throws(() => buildDesktopDeepLink({ id: 'atelier.amber-folio', version: '1.0.0', manifestSha256: 'md5:1234' }), /MANIFEST_SHA256_INVALID/);
   });
 });
 

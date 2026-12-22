@@ -19,8 +19,9 @@ import {
   pluginAssetName, pluginReleaseDownloadUrl, pluginReleaseTag,
 } from '../tools/pipeline/release-naming.mjs';
 import {
-  acquireArtifact, loadAdmissionPolicy, runPrCheck, validateSubmissionFile,
+  acquireArtifact, isPrivateOrReservedIp, loadAdmissionPolicy, runPrCheck, validateSubmissionFile,
 } from '../tools/pipeline/pr-validate.mjs';
+import { validateDocument } from '../src/protocol/validate.mjs';
 import {
   buildCatalogRelease, buildFastRevocation, readDistTree, verifyPreservationGate, writeDistTree,
 } from '../tools/pipeline/catalog-builder.mjs';
@@ -849,5 +850,56 @@ describe('控制面与 GitHub Pages 发布管线', () => {
     assert.match(renewYml, /deploy-pages:\s*\n(?:\s+[^\n]*\n)*?\s+if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.assemble-and-gate\.result == 'success'\s*\}\}/);
     assert.match(renewYml, /archive-ledger:\s*\n(?:\s+[^\n]*\n)*?\s+if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.deploy-pages\.result == 'success'\s*\}\}/);
     assert.match(renewYml, /probe-live:\s*\n(?:\s+[^\n]*\n)*?\s+if:\s*\$\{\{\s*!cancelled\(\)\s*&&\s*needs\.archive-ledger\.result == 'success'\s*\}\}/);
+  });
+
+  it('安全向 Medium: 完整 IPv6 私网/NAT64/展开映射拦截、发布者 Bidi/混排拒止与 pr-check.yml 防重命名绕过', async () => {
+    for (const priv of [
+      '0:0:0:0:0:ffff:127.0.0.1',
+      '0000:0000:0000:0000:0000:ffff:7f00:0001',
+      '0:0:0:0:0:0:0:1',
+      '::127.0.0.1',
+      '64:ff9b::127.0.0.1',
+      '64:ff9b:1::1',
+      '100::1',
+      '2001:0db8::1',
+      '2001::1',
+      '2002:7f00:0001::1',
+      'fec0::1',
+    ]) {
+      assert.equal(isPrivateOrReservedIp(priv), true, `应拦截私网/保留 IPv6: ${priv}`);
+    }
+    assert.equal(isPrivateOrReservedIp('2606:4700:4700::1111'), false);
+
+    // acquireArtifact 在无自定义 fetchImpl 时直接拒绝解析到展开映射 IPv6 的目标
+    await assert.rejects(
+      acquireArtifact(
+        { mode: 'prebuilt', repository: 'https://github.com/example/a', commit: 'a'.repeat(40), url: 'https://rebind.example/pack.zip' },
+        { bytes: 10, sha256: 'sha256:' + '0'.repeat(64) },
+        { lookupImpl: async () => [{ address: '0:0:0:0:0:ffff:127.0.0.1', family: 6 }] },
+      ),
+      err => err.code === 'SOURCE_URL_FORBIDDEN',
+    );
+
+    // validateDocument 拒绝 signed.publisher.name 中的 Bidi 控制符与拉丁+西里尔混排，及展开映射 IPv6 来源
+    const kp = generateKeyPairSync('ml-dsa-65');
+    const { submission } = makeSignedPluginSubmission({
+      id: 'paper.bidi-check', version: '1.0.0', category: 'utility',
+      publisherKeyPair: kp, sourceUrl: 'https://example.com/a.zip',
+    });
+    const withBidi = structuredClone(submission);
+    withBidi.proposal.signed.publisher.name = 'Weftale\u202eAdmin';
+    assert.throws(() => validateDocument(withBidi, { kind: 'submission' }), err => err.code === 'INVALID_DOCUMENT');
+
+    const withMixedScript = structuredClone(submission);
+    withMixedScript.proposal.signed.publisher.name = 'Weft\u0430le'; // 西里尔 а 混入拉丁
+    assert.throws(() => validateDocument(withMixedScript, { kind: 'submission' }), err => err.code === 'INVALID_DOCUMENT');
+
+    const withExpandedV6 = structuredClone(submission);
+    withExpandedV6.proposal.signed.source.url = 'https://[0:0:0:0:0:ffff:7f00:1]/a.zip';
+    assert.throws(() => validateDocument(withExpandedV6, { kind: 'submission' }), err => err.code === 'INVALID_DOCUMENT');
+
+    // pr-check.yml 必须使用 --no-renames --no-copies -z 防止重命名绕过提单校验
+    const prCheckYml = await readFile(resolve(REPO_ROOT, '.github/workflows/pr-check.yml'), 'utf8');
+    assert.match(prCheckYml, /diff --no-renames --no-copies -z --name-status/);
   });
 });

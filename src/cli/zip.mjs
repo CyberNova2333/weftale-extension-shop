@@ -132,8 +132,10 @@ export function readZipEntries(zipInput, limitsInput) {
   if (total > limits.fileCount) fail('ZIP_BUDGET', `ZIP 文件数超出上限 (${limits.fileCount})`);
 
   const entries = [];
+  const spans = [];
   const seenExact = new Set();
   const seenLower = new Set();
+  const seenNfcLower = new Set();
   let sumExtracted = 0;
   let pos = cdOffset;
   const cdEnd = cdOffset + cdSize;
@@ -189,11 +191,13 @@ export function readZipEntries(zipInput, limitsInput) {
     }
     if (isDir) continue;
 
-    if (seenExact.has(path) || seenLower.has(path.toLowerCase())) {
-      fail('ZIP_INVALID', `ZIP 存在重名或大小写冲突条目：${path}`);
+    const nfcLower = path.normalize('NFC').toLowerCase();
+    if (seenExact.has(path) || seenLower.has(path.toLowerCase()) || seenNfcLower.has(nfcLower)) {
+      fail('ZIP_INVALID', `ZIP 存在重名、大小写冲突或 Unicode NFC 冲突条目：${path}`);
     }
     seenExact.add(path);
     seenLower.add(path.toLowerCase());
+    seenNfcLower.add(nfcLower);
 
     if (method !== 0 && method !== 8) {
       fail('ZIP_INVALID', `不支持的 ZIP 压缩方式 (${method})：${path}`);
@@ -212,12 +216,53 @@ export function readZipEntries(zipInput, limitsInput) {
     if (sumExtracted > limits.extractedBytes) {
       fail('ZIP_BUDGET', `ZIP 解压后总体积超出上限 (${limits.extractedBytes} bytes)`);
     }
-    if (localHeaderOffset + 30 + compressedSize > cdOffset) {
+    // 校验本地文件头（LFH）与中央目录（CDH）一致性并记录字节区段防止重叠伪造
+    if (localHeaderOffset + 30 > cdOffset || dv.getUint32(localHeaderOffset, true) !== LFH_SIG) {
+      fail('ZIP_INVALID', `ZIP 本地文件头损坏或越界：${path}`);
+    }
+    const lfhFlags = dv.getUint16(localHeaderOffset + 6, true);
+    if (lfhFlags & 0x1) fail('ZIP_INVALID', `ZIP 本地条目存在加密标记：${path}`);
+    const lfhMethod = dv.getUint16(localHeaderOffset + 8, true);
+    if (lfhMethod !== method) {
+      fail('ZIP_INVALID', `ZIP 本地文件头与中央目录压缩方式不一致：${path}`);
+    }
+    const lfhCrc = dv.getUint32(localHeaderOffset + 14, true);
+    const lfhCompSize = dv.getUint32(localHeaderOffset + 18, true);
+    const lfhSize = dv.getUint32(localHeaderOffset + 22, true);
+    const lfhNameLen = dv.getUint16(localHeaderOffset + 26, true);
+    const lfhExtraLen = dv.getUint16(localHeaderOffset + 28, true);
+    const dataOffset = localHeaderOffset + 30 + lfhNameLen + lfhExtraLen;
+    const spanEnd = dataOffset + compressedSize;
+    if (spanEnd > cdOffset) {
       fail('ZIP_INVALID', `ZIP 本地条目数据越界：${path}`);
     }
+    if (lfhExtraLen > 0 && hasZip64Extra(new DataView(bytes.buffer, bytes.byteOffset + localHeaderOffset + 30 + lfhNameLen, lfhExtraLen))) {
+      fail('ZIP_INVALID', `不支持本地文件头 ZIP64 扩展字段：${path}`);
+    }
+    let lfhPath;
+    try {
+      lfhPath = utf8Fatal.decode(bytes.subarray(localHeaderOffset + 30, localHeaderOffset + 30 + lfhNameLen));
+    } catch {
+      fail('ZIP_INVALID', `ZIP 本地文件头文件名非合法 UTF-8：${path}`);
+    }
+    if (lfhPath !== path) {
+      fail('ZIP_INVALID', `ZIP 本地文件头与中央目录文件名不一致：${path}`);
+    }
+    if ((lfhFlags & 0x8) === 0) {
+      if (lfhCrc !== crc || lfhCompSize !== compressedSize || lfhSize !== size) {
+        fail('ZIP_INVALID', `ZIP 本地文件头与中央目录元数据不一致：${path}`);
+      }
+    }
+    spans.push({ start: localHeaderOffset, end: spanEnd, path });
     entries.push({ path, size, compressedSize, method, crc32: crc, localHeaderOffset });
   }
   if (pos !== cdEnd) fail('ZIP_INVALID', 'ZIP 中央目录长度与解析字节不符');
+  spans.sort((a, b) => a.start - b.start);
+  for (let i = 1; i < spans.length; i++) {
+    if (spans[i].start < spans[i - 1].end) {
+      fail('ZIP_INVALID', `ZIP 条目字节区段重叠：${spans[i - 1].path} 与 ${spans[i].path}`);
+    }
+  }
   return { bytes, entries, extractedBytes: sumExtracted, limits };
 }
 
@@ -228,11 +273,28 @@ export function extractZipEntry(bytes, entry) {
   }
   const lfhFlags = dv.getUint16(entry.localHeaderOffset + 6, true);
   if (lfhFlags & 0x1) fail('ZIP_INVALID', `本地条目存在加密标记：${entry.path}`);
+  const lfhMethod = dv.getUint16(entry.localHeaderOffset + 8, true);
+  if (lfhMethod !== entry.method) fail('ZIP_INVALID', `本地文件头与目录压缩方式不一致：${entry.path}`);
   const nameLen = dv.getUint16(entry.localHeaderOffset + 26, true);
   const extraLen = dv.getUint16(entry.localHeaderOffset + 28, true);
   const dataOffset = entry.localHeaderOffset + 30 + nameLen + extraLen;
   if (dataOffset + entry.compressedSize > bytes.length) {
     fail('ZIP_INVALID', `条目载荷越界：${entry.path}`);
+  }
+  let lfhPath;
+  try {
+    lfhPath = utf8Fatal.decode(bytes.subarray(entry.localHeaderOffset + 30, entry.localHeaderOffset + 30 + nameLen));
+  } catch {
+    fail('ZIP_INVALID', `本地文件头文件名非合法 UTF-8：${entry.path}`);
+  }
+  if (lfhPath !== entry.path) fail('ZIP_INVALID', `本地文件头与目录文件名不一致：${entry.path}`);
+  if ((lfhFlags & 0x8) === 0) {
+    const lfhCrc = dv.getUint32(entry.localHeaderOffset + 14, true);
+    const lfhCompSize = dv.getUint32(entry.localHeaderOffset + 18, true);
+    const lfhSize = dv.getUint32(entry.localHeaderOffset + 22, true);
+    if (lfhCrc !== entry.crc32 || lfhCompSize !== entry.compressedSize || lfhSize !== entry.size) {
+      fail('ZIP_INVALID', `本地文件头与目录元数据不一致：${entry.path}`);
+    }
   }
   const compressed = bytes.subarray(dataOffset, dataOffset + entry.compressedSize);
   let data;
@@ -279,6 +341,7 @@ export function writeZip(filesInput) {
   rawEntries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 
   const seenLower = new Set();
+  const seenNfcLower = new Set();
   const entries = [];
   let localSize = 0;
   let centralSize = 0;
@@ -288,8 +351,10 @@ export function writeZip(filesInput) {
       fail('ZIP_INVALID', `写入 ZIP 的路径不合法：${path}`);
     }
     const lower = path.toLowerCase();
-    if (seenLower.has(lower)) fail('ZIP_INVALID', `写入 ZIP 存在大小写重名：${path}`);
+    const nfcLower = path.normalize('NFC').toLowerCase();
+    if (seenLower.has(lower) || seenNfcLower.has(nfcLower)) fail('ZIP_INVALID', `写入 ZIP 存在大小写或 Unicode NFC 冲突：${path}`);
     seenLower.add(lower);
+    seenNfcLower.add(nfcLower);
     const bytes = dataRaw instanceof Uint8Array ? dataRaw : new Uint8Array(dataRaw);
     const name = encoder.encode(path);
     if (name.length > 0xffff || bytes.length > DEFAULT_ZIP_LIMITS.fileBytes) {

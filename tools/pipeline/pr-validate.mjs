@@ -5,6 +5,7 @@
  */
 import { lookup as dnsLookup } from 'node:dns/promises';
 import { readFile } from 'node:fs/promises';
+import https from 'node:https';
 import { isIP } from 'node:net';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +39,37 @@ export function isReservedExtensionId(id, limits) {
   return false;
 }
 
+function parseIPv6Hextets(raw) {
+  const ip = raw.toLowerCase().split('%')[0];
+  const doubleColon = ip.indexOf('::');
+  if (doubleColon !== -1 && ip.indexOf('::', doubleColon + 2) !== -1) return null;
+  const expandSide = (part) => {
+    if (!part) return [];
+    const pieces = part.split(':');
+    const out = [];
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i];
+      if (i === pieces.length - 1 && piece.includes('.')) {
+        if (isIP(piece) !== 4) return null;
+        const octets = piece.split('.').map(Number);
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(piece)) return null;
+        out.push(Number.parseInt(piece, 16));
+      }
+    }
+    return out;
+  };
+  if (doubleColon === -1) {
+    const groups = expandSide(ip);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const left = expandSide(ip.slice(0, doubleColon));
+  const right = expandSide(ip.slice(doubleColon + 2));
+  if (!left || !right || left.length + right.length >= 8) return null;
+  return [...left, ...new Array(8 - left.length - right.length).fill(0), ...right];
+}
+
 export function isPrivateOrReservedIp(ip) {
   const kind = isIP(ip);
   if (kind === 4) {
@@ -51,24 +83,40 @@ export function isPrivateOrReservedIp(ip) {
       (a === 203 && b === 0 && c === 113);
   }
   if (kind === 6) {
-    const clean = ip.toLowerCase().split('%')[0];
-    if (clean === '::' || clean === '::1') return true;
-    if (clean.startsWith('::ffff:')) {
-      const rest = clean.slice(7);
-      if (isIP(rest) === 4) return isPrivateOrReservedIp(rest);
-      const parts = rest.split(':');
-      if (parts.length === 2) {
-        const hi = parseInt(parts[0], 16);
-        const lo = parseInt(parts[1], 16);
-        return isPrivateOrReservedIp([hi >> 8, hi & 0xff, lo >> 8, lo & 0xff].join('.'));
+    const groups = parseIPv6Hextets(ip);
+    if (!groups) return true;
+    const g0 = groups[0], g1 = groups[1], g2 = groups[2], g3 = groups[3], g4 = groups[4], g5 = groups[5], g6 = groups[6], g7 = groups[7];
+    const v4From = (hi, lo) => `${hi >> 8}.${hi & 0xff}.${lo >> 8}.${lo & 0xff}`;
+    // 未指定 (::)、回环 (::1) 及 IPv4-compatible (::/96)
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      if (g6 === 0 && (g7 === 0 || g7 === 1)) return true;
+      return true;
+    }
+    // IPv4-mapped (::ffff:0:0/96，含完全展开形式)
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+      return isPrivateOrReservedIp(v4From(g6, g7));
+    }
+    // IPv4-translated (::ffff:0:0:0/96)
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
+      return isPrivateOrReservedIp(v4From(g6, g7));
+    }
+    // NAT64 well-known (64:ff9b::/96) 与 local-use (64:ff9b:1::/48)
+    if (g0 === 0x0064 && g1 === 0xff9b) {
+      if (g2 === 1) return true;
+      if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+        return isPrivateOrReservedIp(v4From(g6, g7));
       }
+    }
+    // Discard (100::/64)
+    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+    // Teredo (2001::/32)、Benchmarking (2001:2::/48)、Documentation (2001:db8::/32)
+    if (g0 === 0x2001 && (g1 === 0x0000 || g1 === 0x0db8 || (g1 === 0x0002 && g2 === 0x0000))) return true;
+    // 6to4 (2002::/16) 内嵌私网 IPv4
+    if (g0 === 0x2002 && isPrivateOrReservedIp(v4From(g1, g2))) return true;
+    // ULA (fc00::/7)、Link-local (fe80::/10)、Site-local (fec0::/10)、Multicast (ff00::/8)
+    if ((g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0 || (g0 & 0xff00) === 0xff00) {
       return true;
     }
-    const firstWord = parseInt(clean.split(':')[0] || '0', 16);
-    if ((firstWord & 0xfe00) === 0xfc00 || (firstWord & 0xffc0) === 0xfe80 || (firstWord & 0xff00) === 0xff00) {
-      return true;
-    }
-    if (clean.startsWith('2001:db8:')) return true;
     return false;
   }
   return true;
@@ -285,8 +333,72 @@ export async function validateSubmissionFile({
   };
 }
 
+/**
+ * 使用已核验的固定 IP 列表建立 HTTPS 请求，TLS 仍校原始主机名，消除校验与连接之间的 DNS 重绑定 TOCTOU。
+ */
+function pinnedHttpsGet(urlStr, pinnedRecords, timeoutMs, maxBytes) {
+  return new Promise((resolvePromise, rejectPromise) => {
+    const parsed = new URL(urlStr);
+    const records = pinnedRecords.map((r) => ({ address: r.address, family: r.family }));
+    const req = https.request(
+      parsed,
+      {
+        method: 'GET',
+        timeout: timeoutMs,
+        headers: { host: parsed.host },
+        lookup: (_hostname, opts, cb) => {
+          const callback = typeof opts === 'function' ? opts : cb;
+          const wantAll = typeof opts === 'object' && opts !== null && opts.all === true;
+          if (wantAll) callback(null, records);
+          else callback(null, records[0].address, records[0].family);
+        },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const headers = {
+          get(name) {
+            const val = res.headers[String(name).toLowerCase()];
+            return Array.isArray(val) ? val.join(', ') : (val ?? null);
+          },
+        };
+        if (status >= 300 && status < 400) {
+          res.resume();
+          resolvePromise({ status, headers, bytes: null });
+          return;
+        }
+        if (status < 200 || status >= 300) {
+          res.resume();
+          resolvePromise({ status, headers, bytes: null });
+          return;
+        }
+        const chunks = [];
+        let received = 0;
+        res.on('data', (chunk) => {
+          received += chunk.length;
+          if (received > maxBytes) {
+            res.destroy();
+            rejectPromise(new RegistryError('HASH_MISMATCH', '来源响应实际字节数超过提案声明长度'));
+            return;
+          }
+          chunks.push(chunk);
+        });
+        res.on('end', () => {
+          const buf = Buffer.concat(chunks, received);
+          resolvePromise({ status, headers, bytes: new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength) });
+        });
+        res.on('error', (err) => rejectPromise(err));
+      },
+    );
+    req.on('timeout', () => {
+      req.destroy(new RegistryError('SOURCE_FETCH_FAILED', '抓取来源压缩包超时'));
+    });
+    req.on('error', (err) => rejectPromise(err));
+    req.end();
+  });
+}
+
 export async function acquireArtifact(source, expectedArtifact, options = {}) {
-  const fetchImpl = options.fetchImpl ?? globalThis.fetch;
+  const customFetch = options.fetchImpl;
   const lookupImpl = options.lookupImpl ?? dnsLookup;
   const maxRedirects = options.maxRedirects ?? 5;
   const timeoutMs = options.timeoutMs ?? 60_000;
@@ -311,15 +423,25 @@ export async function acquireArtifact(source, expectedArtifact, options = {}) {
 
   let currentUrl = source.url;
   let response;
+  let pinnedBytes = null;
   for (let hop = 0; hop <= maxRedirects; hop++) {
-    await assertPublicHttpsDestination(currentUrl, lookupImpl);
-    response = await fetchImpl(currentUrl, {
-      method: 'GET',
-      redirect: 'manual',
-      credentials: 'omit',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    const pinned = await assertPublicHttpsDestination(currentUrl, lookupImpl);
+    if (customFetch) {
+      response = await customFetch(currentUrl, {
+        method: 'GET',
+        redirect: 'manual',
+        credentials: 'omit',
+        signal: AbortSignal.timeout(timeoutMs),
+      });
+    } else {
+      const pinnedRes = await pinnedHttpsGet(currentUrl, pinned, timeoutMs, expectedArtifact.bytes);
+      response = pinnedRes;
+      pinnedBytes = pinnedRes.bytes;
+    }
     if (response.status >= 300 && response.status < 400) {
+      if (hop === maxRedirects) {
+        fail('SOURCE_FETCH_FAILED', `来源重定向次数超过上限 (${maxRedirects})`);
+      }
       const location = response.headers?.get?.('location');
       if (!location) fail('SOURCE_FETCH_FAILED', '来源服务器返回重定向但缺少 Location 头');
       currentUrl = new URL(location, currentUrl).href;
@@ -332,7 +454,12 @@ export async function acquireArtifact(source, expectedArtifact, options = {}) {
   }
 
   let bytes;
-  if (response.body && typeof response.body.getReader === 'function') {
+  if (pinnedBytes !== null) {
+    if (pinnedBytes.byteLength !== expectedArtifact.bytes) {
+      fail('HASH_MISMATCH', `来源响应长度 (${pinnedBytes.byteLength}) 与提案声明 (${expectedArtifact.bytes}) 不符`);
+    }
+    bytes = pinnedBytes;
+  } else if (response.body && typeof response.body.getReader === 'function') {
     const reader = response.body.getReader();
     const out = new Uint8Array(expectedArtifact.bytes);
     let offset = 0;

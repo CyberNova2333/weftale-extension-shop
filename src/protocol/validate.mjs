@@ -145,19 +145,80 @@ function isPrivateIPv4(hostname) {
     (a === 198 && (b === 18 || b === 19 || (b === 51 && c === 100))) ||
     (a === 203 && b === 0 && c === 113);
 }
+const FORBIDDEN_DISPLAY_CHARS = /[\p{Cc}\p{Cf}\p{Cn}\p{Co}\p{Zl}\p{Zp}]/u;
+const HAS_LATIN = /\p{Script=Latin}/u;
+const HAS_CYRILLIC = /\p{Script=Cyrillic}/u;
+const HAS_GREEK = /\p{Script=Greek}/u;
+
+function safeDisplayName(value, path, maxLen = 128) {
+  text(value, path);
+  requireValue(value.length <= maxLen, `展示名长度不得超过 ${maxLen} 字符`, path);
+  const normalized = value.normalize('NFC');
+  requireValue(normalized === normalized.trim(), '展示名不得含首尾空白', path);
+  requireValue(!FORBIDDEN_DISPLAY_CHARS.test(normalized), '展示名不得含 Bidi、零宽、控制或私用区字符', path);
+  const hasLatin = HAS_LATIN.test(normalized);
+  const hasCyrillic = HAS_CYRILLIC.test(normalized);
+  const hasGreek = HAS_GREEK.test(normalized);
+  requireValue(
+    (hasLatin ? 1 : 0) + (hasCyrillic ? 1 : 0) + (hasGreek ? 1 : 0) <= 1,
+    '展示名不得混用拉丁／西里尔／希腊易混淆脚本',
+    path,
+  );
+}
+
+function parseIPv6Hextets(raw) {
+  const ip = raw.toLowerCase().split('%')[0];
+  const doubleColon = ip.indexOf('::');
+  if (doubleColon !== -1 && ip.indexOf('::', doubleColon + 2) !== -1) return null;
+  const expandSide = (part) => {
+    if (!part) return [];
+    const pieces = part.split(':');
+    const out = [];
+    for (let i = 0; i < pieces.length; i++) {
+      const piece = pieces[i];
+      if (i === pieces.length - 1 && piece.includes('.')) {
+        if (!/^\d+\.\d+\.\d+\.\d+$/.test(piece)) return null;
+        const octets = piece.split('.').map(Number);
+        if (octets.some((n) => !Number.isInteger(n) || n < 0 || n > 255)) return null;
+        out.push((octets[0] << 8) | octets[1], (octets[2] << 8) | octets[3]);
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(piece)) return null;
+        out.push(Number.parseInt(piece, 16));
+      }
+    }
+    return out;
+  };
+  if (doubleColon === -1) {
+    const groups = expandSide(ip);
+    return groups && groups.length === 8 ? groups : null;
+  }
+  const left = expandSide(ip.slice(0, doubleColon));
+  const right = expandSide(ip.slice(doubleColon + 2));
+  if (!left || !right || left.length + right.length >= 8) return null;
+  return [...left, ...new Array(8 - left.length - right.length).fill(0), ...right];
+}
+
 function isPrivateIPv6(hostname) {
   if (!hostname.startsWith('[')) return false;
-  const address = hostname.slice(1, -1).toLowerCase();
-  if (address === '::' || address === '::1') return true;
-  const first = parseInt(address.split(':')[0] || '0', 16);
-  if ((first & 0xfe00) === 0xfc00 || (first & 0xffc0) === 0xfe80 || (first & 0xff00) === 0xff00) return true;
-  if (address.startsWith('::ffff:')) {
-    const tail = address.slice(7).split(':');
-    if (tail.length === 2) {
-      const a = parseInt(tail[0], 16), b = parseInt(tail[1], 16);
-      return isPrivateIPv4([a >> 8, a & 255, b >> 8, b & 255].join('.'));
-    }
+  const groups = parseIPv6Hextets(hostname.slice(1, -1));
+  if (!groups) return true;
+  const [g0, g1, g2, g3, g4, g5, g6, g7] = groups;
+  const v4From = (hi, lo) => `${hi >> 8}.${hi & 255}.${lo >> 8}.${lo & 255}`;
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return true;
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+    return isPrivateIPv4(v4From(g6, g7));
   }
+  if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
+    return isPrivateIPv4(v4From(g6, g7));
+  }
+  if (g0 === 0x0064 && g1 === 0xff9b) {
+    if (g2 === 1) return true;
+    if (g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) return isPrivateIPv4(v4From(g6, g7));
+  }
+  if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true;
+  if (g0 === 0x2001 && (g1 === 0x0000 || g1 === 0x0db8 || (g1 === 0x0002 && g2 === 0x0000))) return true;
+  if (g0 === 0x2002 && isPrivateIPv4(v4From(g1, g2))) return true;
+  if ((g0 & 0xfe00) === 0xfc00 || (g0 & 0xffc0) === 0xfe80 || (g0 & 0xffc0) === 0xfec0 || (g0 & 0xff00) === 0xff00) return true;
   return false;
 }
 function sourceURL(value, path) {
@@ -276,11 +337,12 @@ function manifestBody(value, path) {
   id(value.id, path + '.id');
   version(value.version, path + '.version');
   choice(value.kind, KINDS, path + '.kind');
-  for (const field of ['name', 'category', 'license']) text(value[field], path + '.' + field);
+  safeDisplayName(value.name, path + '.name');
+  for (const field of ['category', 'license']) text(value[field], path + '.' + field);
   text(value.summary, path + '.summary', 0);
   strings(value.tags, path + '.tags');
   shape(value.publisher, ['name', 'key'], [], path + '.publisher');
-  text(value.publisher.name, path + '.publisher.name');
+  safeDisplayName(value.publisher.name, path + '.publisher.name');
   publicKey(value.publisher.key, path + '.publisher.key', DAILY);
   range(value.hostRange, path + '.hostRange');
   environments(value.environments, path + '.environments');

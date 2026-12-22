@@ -47,13 +47,13 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: |
           set -eu
-          git -C candidate diff --diff-filter=AMR --name-status "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed.txt"
-          cat "$RUNNER_TEMP/changed.txt"
-          while IFS=$'\t' read -r status path _; do
+          git -C candidate diff --no-renames --no-copies -z --name-status "$BASE_SHA" "$HEAD_SHA" > "$RUNNER_TEMP/changed.bin"
+          while IFS= read -r -d '' status && IFS= read -r -d '' path; do
+            printf '%s\t%s\n' "$status" "$path"
             case "$path" in
               submissions/*)
                 if test "$status" != "A"; then
-                  echo "::error::提单只允许新增，禁止修改或删除历史文件：$path"
+                  echo "::error::提单只允许新增，禁止修改、重命名覆盖或删除历史文件：$path"
                   exit 1
                 fi
                 if test -n "$PR_ACTOR_ID"; then
@@ -70,7 +70,7 @@ jobs:
                 fi
                 ;;
             esac
-          done < "$RUNNER_TEMP/changed.txt"
+          done < "$RUNNER_TEMP/changed.bin"
 
   site-demo-check:
     name: 静态前端演示构建检查
