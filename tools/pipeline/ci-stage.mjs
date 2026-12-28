@@ -150,13 +150,16 @@ export async function mergeSiteIntoDist({ workDir, siteDistDir }) {
     bundleInput.set(clean, v);
   }
 
-  // 强制写入自定义域 CNAME 与 GitHub Pages .nojekyll（确保 _astro/ 不被 Jekyll 忽略）
+  // 强制写入自定义域 CNAME、.nojekyll 与 robots.txt（确保 _astro/ 不被 Jekyll 忽略，且禁止 Anthropic/Claude 抓取）
   const cnameBytes = new Uint8Array(Buffer.from('shop.weftale.cbnv.me\n', 'utf8'));
   const nojekyllBytes = new Uint8Array(0);
+  const robotsBytes = new Uint8Array(Buffer.from('User-agent: ClaudeBot\nDisallow: /\n\nUser-agent: Claude-SearchBot\nDisallow: /\n\nUser-agent: Claude-User\nDisallow: /\n\nUser-agent: Claude-Web\nDisallow: /\n\nUser-agent: anthropic-ai\nDisallow: /\n\nUser-agent: *\nAllow: /\n', 'utf8'));
   merged.set('CNAME', cnameBytes);
   merged.set('.nojekyll', nojekyllBytes);
+  merged.set('robots.txt', robotsBytes);
   bundleInput.set('CNAME', cnameBytes);
   bundleInput.set('.nojekyll', nojekyllBytes);
+  bundleInput.set('robots.txt', robotsBytes);
 
   const prevLedger = JSON.parse(await readFile(join(work, 'previous-ledger.json'), 'utf8'));
   const nextLedger = JSON.parse(await readFile(join(work, 'next-ledger.json'), 'utf8'));
